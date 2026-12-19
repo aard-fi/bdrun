@@ -182,7 +182,7 @@
     transport/command proxy exists. Keep clearly marked as future work or
     trim misleading config/docs.
 
-  - [ ] *F21 (low) — Docs reference missing test scripts*
+  - [X] *F21 (low) — Docs reference missing test scripts*
     :PROPERTIES:
     :FILES: docs/config-file-locations.md docs/multi-call-binary.md
     :END:

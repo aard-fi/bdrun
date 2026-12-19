@@ -282,4 +282,4 @@ When Phase 3 (Relay) and Phase 4 (Advanced Transports) are implemented:
 
 See `configs/command-specific-example.yaml` for a complete command-specific config example.
 
-See `test-multicall-e2e.sh` for a working end-to-end test demonstrating the feature.
+For a working end-to-end demo, follow the Basic Setup above and invoke the symlink; the Go test suite (`go test ./...`) covers the client/daemon protocol and multi-client behavior, and `TestIsMainBinaryName` covers the main-binary name dispatch.

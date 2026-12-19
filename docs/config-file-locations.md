@@ -237,7 +237,7 @@ strace -e openat bdrun-socket podman ps 2>&1 | grep '\.yaml'
 
 ## Testing Config Search
 
-See `test-daemon-config-search.sh` for automated tests of config search functionality.
+Search order is covered by the Go tests in `internal/config/config_test.go` (`TestLoadDaemonConfig_DefaultSearch`) and `cmd/bdrun-socket/main_test.go`; run `go test ./...` from the repository root.
 
 ## Path Expansion
 
