@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"os"
 	"sync"
 
@@ -171,6 +174,18 @@ func (d *Daemon) Run() error {
 	}
 }
 
+// isNormalDisconnect reports whether a receive error just means the client
+// went away (EOF, closed connection, or session cancellation).
+func isNormalDisconnect(err error, sessionCtx context.Context) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	return sessionCtx != nil && sessionCtx.Err() != nil
+}
+
 // handleConnection handles a single client connection
 func (d *Daemon) handleConnection(trans transport.Transport) {
 	defer trans.Close()
@@ -204,10 +219,15 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		default:
 		}
 
-		// Receive message
-		data, err := trans.Receive(d.ctx)
+		// Receive message using the session context so a single session's
+		// disconnect or cancellation does not depend on daemon-wide state.
+		data, err := trans.Receive(session.ctx)
 		if err != nil {
-			slog.Error("Failed to receive message", "error", err)
+			if isNormalDisconnect(err, session.ctx) {
+				slog.Debug("Client disconnected", "remote", trans.RemoteAddr(), "error", err)
+			} else {
+				slog.Error("Failed to receive message", "error", err)
+			}
 			session.cancel()
 			<-senderDone
 			d.cleanupSession(session)
