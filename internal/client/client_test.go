@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/aard-fi/bdrun/internal/config"
+	"github.com/aard-fi/bdrun/internal/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestRunClientHooksSocketTimeout(t *testing.T) {
@@ -279,5 +283,109 @@ func TestRunClientHooksSkipsLiveSocket(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("socket-creating hook should have been skipped, marker stat err: %v", err)
+	}
+}
+
+type recordingTransport struct {
+	sent chan *protocol.Message
+}
+
+func (t *recordingTransport) Send(ctx context.Context, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var msg protocol.Message
+	if err := proto.Unmarshal(data, &msg); err != nil {
+		return err
+	}
+	t.sent <- &msg
+	return nil
+}
+
+func (t *recordingTransport) Receive(ctx context.Context) ([]byte, error) {
+	return nil, errors.New("not implemented")
+}
+func (t *recordingTransport) Close() error       { return nil }
+func (t *recordingTransport) LocalAddr() string  { return "" }
+func (t *recordingTransport) RemoteAddr() string { return "" }
+
+func nextStdinMessage(t *testing.T, sent <-chan *protocol.Message) (string, []byte) {
+	t.Helper()
+	select {
+	case msg := <-sent:
+		if msg.Type != protocol.MessageType_STDIN_DATA {
+			t.Fatalf("expected STDIN_DATA, got %v", msg.Type)
+		}
+		var data protocol.StreamData
+		if err := proto.Unmarshal(msg.Payload, &data); err != nil {
+			t.Fatalf("unmarshal StreamData: %v", err)
+		}
+		return data.ExecId, data.Data
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for stdin message")
+		return "", nil
+	}
+}
+
+func TestForwardStdinDoesNotLeakReaderOrSendStaleExecID(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer pr.Close()
+
+	trans := &recordingTransport{sent: make(chan *protocol.Message, 8)}
+	c := &Client{
+		ctx:          context.Background(),
+		transport:    trans,
+		stdinReader:  pr,
+		stdinEvents:  make(chan stdinRead),
+		stdinStop:    make(chan struct{}),
+	}
+
+	ctx1, cancel1 := context.WithCancel(c.ctx)
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		c.forwardStdin(ctx1, "exec-1")
+	}()
+
+	if _, err := pw.Write([]byte("one")); err != nil {
+		t.Fatalf("write first input: %v", err)
+	}
+	if execID, data := nextStdinMessage(t, trans.sent); execID != "exec-1" || string(data) != "one" {
+		t.Fatalf("got %q/%q, want exec-1/one", execID, data)
+	}
+
+	cancel1()
+	select {
+	case <-done1:
+	case <-time.After(time.Second):
+		t.Fatal("first stdin forwarder did not stop after cancellation")
+	}
+
+	if _, err := pw.Write([]byte("two")); err != nil {
+		t.Fatalf("write second input: %v", err)
+	}
+
+	ctx2, cancel2 := context.WithCancel(c.ctx)
+	defer cancel2()
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		c.forwardStdin(ctx2, "exec-2")
+	}()
+	if execID, data := nextStdinMessage(t, trans.sent); execID != "exec-2" || string(data) != "two" {
+		t.Fatalf("got %q/%q, want exec-2/two", execID, data)
+	}
+
+	cancel2()
+	select {
+	case <-done2:
+	case <-time.After(time.Second):
+		t.Fatal("second stdin forwarder did not stop after cancellation")
+	}
+	select {
+	case msg := <-trans.sent:
+		t.Fatalf("unexpected stale stdin message after cancellation: %v", msg.Type)
+	default:
 	}
 }

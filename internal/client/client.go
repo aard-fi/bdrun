@@ -22,6 +22,12 @@ import (
 	"github.com/aard-fi/bdrun/internal/transport"
 )
 
+// stdinRead is one result from the shared stdin reader goroutine.
+type stdinRead struct {
+	data []byte
+	err  error
+}
+
 // Client represents the container-side client
 type Client struct {
 	config       *config.ClientConfig
@@ -32,6 +38,12 @@ type Client struct {
 	sendMu       sync.Mutex
 	sequence     uint64
 	cleanupHooks []string // Socket paths to cleanup on exit
+
+	stdinReader io.Reader
+	stdinOnce   sync.Once
+	stdinEvents chan stdinRead
+	stdinStop   chan struct{}
+	stdinStopMu sync.Once
 }
 
 // NewClient creates a new client instance
@@ -78,6 +90,9 @@ func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
 		cancel:       cancel,
 		sequence:     0,
 		cleanupHooks: cleanupHooks,
+		stdinReader:  os.Stdin,
+		stdinEvents:  make(chan stdinRead),
+		stdinStop:    make(chan struct{}),
 	}, nil
 }
 
@@ -211,7 +226,7 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 						Type:         protocol.MessageType_PTY_RESIZE,
 						Payload:      payload,
 					}
-					if err := c.sendMessage(msg); err != nil {
+					if err := c.sendMessageCtx(stdinCtx, msg); err != nil {
 						return
 					}
 				}
@@ -219,7 +234,8 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 		}()
 	}
 
-	// Start stdin forwarder
+	// Start shared stdin reader and per-command forwarder
+	c.startStdinPump()
 	stdinDone := make(chan struct{})
 	go func() {
 		defer close(stdinDone)
@@ -237,66 +253,101 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 	case <-stdinDone:
 		// Stdin forwarder finished cleanly
 	case <-time.After(100 * time.Millisecond):
-		// Stdin forwarder didn't finish in time, that's okay
-		// It was probably blocked on stdin.Read()
+		// Stdin forwarder didn't finish in time (e.g. a blocked send)
 	}
 
 	return exitCode, err
 }
 
-// forwardStdin forwards local stdin to remote command
+// startStdinPump starts a single shared goroutine reading local stdin. Keeping
+// one reader per client avoids accumulating blocked os.Stdin.Read goroutines
+// across sequential ExecuteCommand calls; forwardStdin only sends data using
+// the current command context and exec ID.
+func (c *Client) startStdinPump() {
+	reader := c.stdinReader
+	if reader == nil {
+		reader = os.Stdin
+	}
+
+	c.stdinOnce.Do(func() {
+		if c.stdinEvents == nil {
+			c.stdinEvents = make(chan stdinRead)
+		}
+		if c.stdinStop == nil {
+			c.stdinStop = make(chan struct{})
+		}
+		go func() {
+			buf := make([]byte, 32*1024)
+			for {
+				n, err := reader.Read(buf)
+				if n > 0 || err != nil {
+					ev := stdinRead{err: err}
+					if n > 0 {
+						ev.data = append([]byte(nil), buf[:n]...)
+					}
+					select {
+					case c.stdinEvents <- ev:
+					case <-c.stdinStop:
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
+			}
+		}()
+	})
+}
+
+// forwardStdin forwards local stdin events to the current remote command.
 func (c *Client) forwardStdin(ctx context.Context, execID string) {
-	buf := make([]byte, 32*1024)
+	c.startStdinPump()
 	for {
-		// Check if context is cancelled
 		select {
 		case <-ctx.Done():
 			return
-		default:
-		}
-
-		n, err := os.Stdin.Read(buf)
-		if n > 0 {
-			// Send stdin data
-			stdinData := &protocol.StreamData{
-				ExecId: execID,
-				Stream: protocol.StreamType_STREAM_STDIN,
-				Data:   buf[:n],
-			}
-			payload, _ := proto.Marshal(stdinData)
-
-			msg := &protocol.Message{
-				ConnectionId: "client-001",
-				Sequence:     c.nextSequence(),
-				Type:         protocol.MessageType_STDIN_DATA,
-				Payload:      payload,
-			}
-
-			if err := c.sendMessage(msg); err != nil {
-				log.Printf("Failed to send stdin: %v", err)
-				return
-			}
-		}
-
-		if err != nil {
-			if err == io.EOF {
-				// Send EOF
+		case ev := <-c.stdinEvents:
+			if len(ev.data) > 0 {
 				stdinData := &protocol.StreamData{
 					ExecId: execID,
 					Stream: protocol.StreamType_STREAM_STDIN,
-					Eof:    true,
+					Data:   ev.data,
 				}
 				payload, _ := proto.Marshal(stdinData)
-
 				msg := &protocol.Message{
 					ConnectionId: "client-001",
 					Sequence:     c.nextSequence(),
 					Type:         protocol.MessageType_STDIN_DATA,
 					Payload:      payload,
 				}
-				c.sendMessage(msg)
+				if err := c.sendMessageCtx(ctx, msg); err != nil {
+					if ctx.Err() == nil {
+						log.Printf("Failed to send stdin: %v", err)
+					}
+					return
+				}
 			}
-			return
+
+			if ev.err != nil {
+				if ev.err == io.EOF {
+					stdinData := &protocol.StreamData{
+						ExecId: execID,
+						Stream: protocol.StreamType_STREAM_STDIN,
+						Eof:    true,
+					}
+					payload, _ := proto.Marshal(stdinData)
+					msg := &protocol.Message{
+						ConnectionId: "client-001",
+						Sequence:     c.nextSequence(),
+						Type:         protocol.MessageType_STDIN_DATA,
+						Payload:      payload,
+					}
+					if err := c.sendMessageCtx(ctx, msg); err != nil && ctx.Err() == nil {
+						log.Printf("Failed to send stdin EOF: %v", err)
+					}
+				}
+				return
+			}
 		}
 	}
 }
@@ -345,15 +396,25 @@ func (c *Client) handleOutput(execID string) (int, error) {
 	}
 }
 
-// sendMessage sends a protocol message
+// sendMessage sends a protocol message using the client context
 func (c *Client) sendMessage(msg *protocol.Message) error {
+	return c.sendMessageCtx(c.ctx, msg)
+}
+
+func (c *Client) sendMessageCtx(ctx context.Context, msg *protocol.Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := proto.Marshal(msg)
 	if err != nil {
 		return fmt.Errorf("failed to marshal message: %w", err)
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	return c.transport.Send(c.ctx, data)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.transport.Send(ctx, data)
 }
 
 // receiveMessage receives a protocol message
@@ -382,6 +443,9 @@ func (c *Client) nextSequence() uint64 {
 // Close closes the client connection
 func (c *Client) Close() error {
 	c.cancel()
+	if c.stdinStop != nil {
+		c.stdinStopMu.Do(func() { close(c.stdinStop) })
+	}
 
 	// Clean up hooks marked for cleanup on exit
 	cleanupHookList(c.cleanupHooks)

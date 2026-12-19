@@ -92,7 +92,7 @@
     client dials a dead socket. Add a liveness check before skipping and
     remove/recreate stale sockets.
 
-  - [ ] *F10 (medium) — Stdin goroutine leak / stale sends on sequential commands*
+  - [X] *F10 (medium) — Stdin goroutine leak / stale sends on sequential commands*
     :PROPERTIES:
     :FILES: internal/client/client.go
     :END:
