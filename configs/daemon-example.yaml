@@ -54,8 +54,11 @@ execution:
     #   allowed_args: [".*"]
     #   allow_pty: true
 
-  # Environment variables that can be passed through
-  # Only these variables from the client will be forwarded
+  # Environment variables that can be passed through to commands.
+  # Only variables whose names match these entries (or patterns) are used,
+  # whether inherited from the daemon's environment or supplied by the client.
+  # Other daemon variables are dropped and disallowed client variables are
+  # rejected.
   allowed_env_vars:
     - "PATH"
     - "HOME"

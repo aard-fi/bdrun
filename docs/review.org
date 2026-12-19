@@ -230,7 +230,7 @@
     If =pty.Setsize= fails after =pty.Start=, child is not killed/waited;
     pipe setup failures leak file descriptors. Add cleanup paths.
 
-  - [ ] *F27 (low) — Daemon validator/env documentation mismatch*
+  - [X] *F27 (low) — Daemon validator/env documentation mismatch*
     :PROPERTIES:
     :FILES: configs/daemon-example.yaml docs
     :END:

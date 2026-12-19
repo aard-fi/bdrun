@@ -42,7 +42,8 @@ type ExecutionConfig struct {
 	// Default working directory
 	WorkingDir string `yaml:"working_dir" mapstructure:"working_dir"`
 
-	// Environment variable pass-through rules
+	// Environment variable allowlist. Applies to both the daemon environment
+	// inherited by commands and variables requested by the client.
 	AllowedEnvVars []string `yaml:"allowed_env_vars" mapstructure:"allowed_env_vars"`
 
 	// Execution timeout
