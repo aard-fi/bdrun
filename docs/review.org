@@ -145,7 +145,7 @@
     Parsed and tested but unused. Enforce the configured timeout on
     commands (and decide client-side behavior) with a clear error/exit.
 
-  - [ ] *F16 (medium) — PTY config fields are unused*
+  - [X] *F16 (medium) — PTY config fields are unused*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go internal/daemon/pty.go
     :END:

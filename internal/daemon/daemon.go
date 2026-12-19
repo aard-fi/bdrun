@@ -338,6 +338,11 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 		return nil, fmt.Errorf("failed to unmarshal command request: %w", err)
 	}
 
+	// Validate PTY request against global PTY configuration.
+	if err := validatePTYRequest(d.config.Execution.PTY, req.AllocatePty); err != nil {
+		return nil, fmt.Errorf("PTY validation failed: %w", err)
+	}
+
 	// Validate command
 	if err := d.validator.Validate(req.Command, req.Args, req.AllocatePty); err != nil {
 		return nil, fmt.Errorf("command validation failed: %w", err)
@@ -364,15 +369,11 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 		return nil, fmt.Errorf("working directory validation failed: %w", err)
 	}
 
-	// Convert PTY size if needed
+	// Apply PTY defaults (size and terminal type) when allocating a PTY.
 	var ptySize *PTYSize
-	if req.AllocatePty && req.PtySize != nil {
-		ptySize = &PTYSize{
-			Rows: uint16(req.PtySize.Rows),
-			Cols: uint16(req.PtySize.Cols),
-			X:    uint16(req.PtySize.WidthPx),
-			Y:    uint16(req.PtySize.HeightPx),
-		}
+	if req.AllocatePty {
+		ptySize = resolvePTYSize(d.config.Execution.PTY, req.PtySize)
+		env = applyPTYTermDefault(d.config.Execution.PTY, req.Env, env)
 	}
 
 	// Create execution owned by this session so disconnects can terminate it.
