@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sync"
 )
@@ -29,36 +30,57 @@ func NewExecutor(ctx context.Context, cmd string, args []string, env []string, w
 		execCmd.Dir = workingDir
 	}
 
-	// Set up pipes
-	stdin, err := execCmd.StdinPipe()
+	// Set up pipes ourselves rather than using StdoutPipe/StderrPipe so that
+	// cmd.Wait can run concurrently with the stream readers without closing
+	// the read ends underneath them.
+	stdinRead, stdinWrite, err := os.Pipe()
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to create stdin pipe: %w", err)
 	}
-
-	stdout, err := execCmd.StdoutPipe()
+	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
 		cancel()
 		return nil, fmt.Errorf("failed to create stdout pipe: %w", err)
 	}
-
-	stderr, err := execCmd.StderrPipe()
+	stderrRead, stderrWrite, err := os.Pipe()
 	if err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
+		stdoutRead.Close()
+		stdoutWrite.Close()
 		cancel()
 		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
 	}
 
+	execCmd.Stdin = stdinRead
+	execCmd.Stdout = stdoutWrite
+	execCmd.Stderr = stderrWrite
+
 	// Start the command
 	if err := execCmd.Start(); err != nil {
+		stdinRead.Close()
+		stdinWrite.Close()
+		stdoutRead.Close()
+		stdoutWrite.Close()
+		stderrRead.Close()
+		stderrWrite.Close()
 		cancel()
 		return nil, fmt.Errorf("failed to start command: %w", err)
 	}
 
+	// Close the child ends in the parent; the child owns its copies now.
+	stdinRead.Close()
+	stdoutWrite.Close()
+	stderrWrite.Close()
+
 	return &Executor{
 		cmd:    execCmd,
-		stdin:  stdin,
-		stdout: stdout,
-		stderr: stderr,
+		stdin:  stdinWrite,
+		stdout: stdoutRead,
+		stderr: stderrRead,
 		ctx:    execCtx,
 		cancel: cancel,
 	}, nil
@@ -175,6 +197,8 @@ func NewCommandExecution(ctx context.Context, execID string, cmd string, args []
 
 // readPTYOutput reads from PTY and sends to stdout channel
 func (ce *CommandExecution) readPTYOutput() {
+	defer ce.PTY.Close()
+	defer close(ce.StdoutCh)
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ce.PTY.Read(buf)
@@ -191,7 +215,6 @@ func (ce *CommandExecution) readPTYOutput() {
 			if err != io.EOF {
 				// Log error if needed
 			}
-			close(ce.StdoutCh)
 			return
 		}
 	}
@@ -199,6 +222,7 @@ func (ce *CommandExecution) readPTYOutput() {
 
 // readStdout reads from regular stdout
 func (ce *CommandExecution) readStdout() {
+	defer close(ce.StdoutCh)
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ce.Regular.ReadStdout(buf)
@@ -212,7 +236,6 @@ func (ce *CommandExecution) readStdout() {
 			}
 		}
 		if err != nil {
-			close(ce.StdoutCh)
 			return
 		}
 	}
@@ -220,6 +243,7 @@ func (ce *CommandExecution) readStdout() {
 
 // readStderr reads from regular stderr
 func (ce *CommandExecution) readStderr() {
+	defer close(ce.StderrCh)
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ce.Regular.ReadStderr(buf)
@@ -233,7 +257,6 @@ func (ce *CommandExecution) readStderr() {
 			}
 		}
 		if err != nil {
-			close(ce.StderrCh)
 			return
 		}
 	}
@@ -254,10 +277,9 @@ func (ce *CommandExecution) waitForExit() {
 		exitCode = -1
 	}
 
-	select {
-	case ce.ExitCh <- exitCode:
-	case <-ce.ctx.Done():
-	}
+	// Always deliver the exit code: ExitCh is buffered and has a single
+	// sender, so streamOutput cannot miss it when the context is canceled.
+	ce.ExitCh <- exitCode
 }
 
 // WriteStdin writes data to stdin

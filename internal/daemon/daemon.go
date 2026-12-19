@@ -475,7 +475,10 @@ func (d *Daemon) streamOutput(session *Session, exec *CommandExecution) {
 	}()
 
 	// Stream stdout
+	var streamWG sync.WaitGroup
+	streamWG.Add(1)
 	go func() {
+		defer streamWG.Done()
 		for data := range exec.StdoutCh {
 			streamData := &protocol.StreamData{
 				ExecId: exec.ExecID,
@@ -517,7 +520,9 @@ func (d *Daemon) streamOutput(session *Session, exec *CommandExecution) {
 
 	// Stream stderr (only for non-PTY)
 	if !exec.UsesPTY {
+		streamWG.Add(1)
 		go func() {
+			defer streamWG.Done()
 			for data := range exec.StderrCh {
 				streamData := &protocol.StreamData{
 					ExecId: exec.ExecID,
@@ -558,9 +563,12 @@ func (d *Daemon) streamOutput(session *Session, exec *CommandExecution) {
 		}()
 	}
 
-	// Wait for exit
+	// Wait for exit, then let the stream goroutines drain and emit their EOF
+	// markers before sending the exit code. Otherwise the client can observe
+	// EXIT_CODE and return while final stdout/stderr data is still in flight.
 	exitCode := <-exec.ExitCh
 	log.Printf("Command %s exited with code %d", exec.ExecID, exitCode)
+	streamWG.Wait()
 
 	// Send exit code
 	exitCodeProto := &protocol.ExitCode{

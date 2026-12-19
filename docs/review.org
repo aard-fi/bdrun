@@ -21,7 +21,7 @@
     Track executions per session, cancel/terminate them when the session
     ends, and clean up map entries reliably.
 
-  - [ ] *F2 (high) — Output truncation race on exit*
+  - [X] *F2 (high) — Output truncation race on exit*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go internal/daemon/executor.go internal/daemon/pty.go
     :END:

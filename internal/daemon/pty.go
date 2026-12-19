@@ -92,7 +92,6 @@ func (pe *PTYExecutor) Resize(size *PTYSize) error {
 // Wait waits for the command to complete and returns the exit code
 func (pe *PTYExecutor) Wait() (int, error) {
 	err := pe.cmd.Wait()
-	pe.ptmx.Close()
 
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -101,6 +100,18 @@ func (pe *PTYExecutor) Wait() (int, error) {
 		return -1, err
 	}
 	return 0, nil
+}
+
+// Close closes the PTY master. Call after the output reader is done.
+func (pe *PTYExecutor) Close() error {
+	pe.mu.Lock()
+	defer pe.mu.Unlock()
+	if pe.ptmx == nil {
+		return nil
+	}
+	err := pe.ptmx.Close()
+	pe.ptmx = nil
+	return err
 }
 
 // Kill forcefully terminates the command
