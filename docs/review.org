@@ -66,7 +66,7 @@
     and payload in separate unlocked calls. Add deadlines/context handling,
     a maximum message size, and serialize writes.
 
-  - [ ] *F7 (high) — Listener setup can delete files or hijack a live socket*
+  - [X] *F7 (high) — Listener setup can delete files or hijack a live socket*
     :PROPERTIES:
     :FILES: internal/transport/socket/socket.go
     :END:

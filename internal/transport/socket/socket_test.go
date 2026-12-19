@@ -178,3 +178,58 @@ func TestSendSerializesConcurrentFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateListenerRefusesNonSocketPath(t *testing.T) {
+	address := filepath.Join(shortTempDir(t), "not-a-socket")
+	if err := os.WriteFile(address, []byte("keep me"), 0600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	sf := &socketFactory{}
+	if _, err := sf.CreateListener(map[string]interface{}{"address": address}); err == nil {
+		t.Fatal("expected CreateListener to refuse a non-socket path")
+	}
+	data, err := os.ReadFile(address)
+	if err != nil || string(data) != "keep me" {
+		t.Fatalf("existing file was modified or removed: data=%q err=%v", data, err)
+	}
+}
+
+func TestCreateListenerRefusesLiveSocket(t *testing.T) {
+	address := filepath.Join(shortTempDir(t), "live.sock")
+	sf := &socketFactory{}
+	first, err := sf.CreateListener(map[string]interface{}{"address": address})
+	if err != nil {
+		t.Fatalf("first CreateListener failed: %v", err)
+	}
+	defer first.Close()
+
+	if _, err := sf.CreateListener(map[string]interface{}{"address": address}); err == nil {
+		t.Fatal("expected CreateListener to refuse a live socket")
+	}
+
+	conn, err := net.Dial("unix", address)
+	if err != nil {
+		t.Fatalf("live socket was disturbed: %v", err)
+	}
+	conn.Close()
+}
+
+func TestCreateListenerReplacesStaleSocket(t *testing.T) {
+	address := filepath.Join(shortTempDir(t), "stale.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
+	if err != nil {
+		t.Fatalf("net.ListenUnix: %v", err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := ln.Close(); err != nil {
+		t.Fatalf("close stale listener: %v", err)
+	}
+
+	sf := &socketFactory{}
+	listener, err := sf.CreateListener(map[string]interface{}{"address": address})
+	if err != nil {
+		t.Fatalf("CreateListener failed to replace stale socket: %v", err)
+	}
+	defer listener.Close()
+}

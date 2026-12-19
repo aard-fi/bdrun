@@ -5,12 +5,14 @@ package socket
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aard-fi/bdrun/internal/transport"
@@ -19,6 +21,9 @@ import (
 // maxMessageSize bounds a single framed message to avoid huge allocations
 // from a corrupt or malicious length prefix.
 const maxMessageSize = 16 * 1024 * 1024
+
+// umaskMu serializes the short umask window used while creating a socket.
+var umaskMu sync.Mutex
 
 // socketTransport implements Transport for Unix sockets
 type socketTransport struct {
@@ -193,31 +198,72 @@ func (sf *socketFactory) Name() string {
 	return "socket"
 }
 
+// prepareSocketPath removes a stale socket at address, but refuses to touch
+// non-socket paths or sockets that still have a live listener.
+func prepareSocketPath(address string) error {
+	info, err := os.Lstat(address)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to inspect existing socket path: %w", err)
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("refusing to remove non-socket path: %s", address)
+	}
+
+	conn, err := net.DialTimeout("unix", address, 200*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("socket already in use: %s", address)
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		return fmt.Errorf("refusing to remove socket %s: probe failed: %w", address, err)
+	}
+	if err := os.Remove(address); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove stale socket: %w", err)
+	}
+	return nil
+}
+
 func (sf *socketFactory) CreateListener(config map[string]interface{}) (transport.Listener, error) {
 	address, ok := config["address"].(string)
 	if !ok {
 		return nil, fmt.Errorf("socket listener requires 'address' config")
 	}
 
-	// Remove existing socket file if it exists
-	if err := os.Remove(address); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to remove existing socket: %w", err)
+	var perms os.FileMode
+	hasPerms := false
+	if permsInterface, ok := config["permissions"]; ok {
+		parsed, err := parseFileMode(permsInterface)
+		if err != nil {
+			return nil, fmt.Errorf("invalid socket permissions: %w", err)
+		}
+		perms = parsed
+		hasPerms = true
 	}
 
+	if err := prepareSocketPath(address); err != nil {
+		return nil, err
+	}
+
+	// Create the socket under a restrictive umask so the requested mode is
+	// applied at bind time rather than briefly exposing broader permissions.
+	umaskMu.Lock()
+	oldMask := -1
+	if hasPerms {
+		oldMask = syscall.Umask(0777 &^ int(perms))
+	}
 	listener, err := net.Listen("unix", address)
+	if oldMask >= 0 {
+		syscall.Umask(oldMask)
+	}
+	umaskMu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen on socket: %w", err)
 	}
 
-	// Apply socket permissions if specified. Depending on whether the value
-	// came from config security.socket_permissions or transport.options it may
-	// be an os.FileMode or a plain integer from YAML/Viper.
-	if permsInterface, ok := config["permissions"]; ok {
-		perms, err := parseFileMode(permsInterface)
-		if err != nil {
-			listener.Close()
-			return nil, fmt.Errorf("invalid socket permissions: %w", err)
-		}
+	if hasPerms {
 		if err := os.Chmod(address, perms); err != nil {
 			listener.Close()
 			return nil, fmt.Errorf("failed to set socket permissions: %w", err)
