@@ -57,7 +57,7 @@
     client never sends =PTY_RESIZE= (no =SIGWINCH= handling), so terminal
     resizing is dead in the CLI. Add validation and wire up resize events.
 
-  - [ ] *F6 (high) — Socket transport ignores context and length limits*
+  - [X] *F6 (high) — Socket transport ignores context and length limits*
     :PROPERTIES:
     :FILES: internal/transport/socket/socket.go
     :END:

@@ -10,40 +10,98 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/aard-fi/bdrun/internal/transport"
 )
 
+// maxMessageSize bounds a single framed message to avoid huge allocations
+// from a corrupt or malicious length prefix.
+const maxMessageSize = 16 * 1024 * 1024
+
 // socketTransport implements Transport for Unix sockets
 type socketTransport struct {
-	conn net.Conn
+	conn   net.Conn
+	sendMu sync.Mutex
 }
 
 func (st *socketTransport) Send(ctx context.Context, data []byte) error {
-	// Frame: 4-byte length prefix + data
-	length := uint32(len(data))
-	header := make([]byte, 4)
-	binary.BigEndian.PutUint32(header, length)
-
-	if _, err := st.conn.Write(header); err != nil {
-		return fmt.Errorf("failed to write header: %w", err)
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if _, err := st.conn.Write(data); err != nil {
-		return fmt.Errorf("failed to write data: %w", err)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(data) > maxMessageSize {
+		return fmt.Errorf("message too large: %d bytes (max %d)", len(data), maxMessageSize)
+	}
+
+	// Frame: 4-byte length prefix + data, written as one buffer so concurrent
+	// callers cannot interleave header and payload fragments.
+	frame := make([]byte, 4+len(data))
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(data)))
+	copy(frame[4:], data)
+
+	st.sendMu.Lock()
+	defer st.sendMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = st.conn.SetWriteDeadline(deadline)
+		defer st.conn.SetWriteDeadline(time.Time{})
+	}
+	stop := context.AfterFunc(ctx, func() {
+		_ = st.conn.SetWriteDeadline(time.Now())
+	})
+	defer stop()
+
+	if _, err := st.conn.Write(frame); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return fmt.Errorf("failed to write frame: %w", err)
 	}
 	return nil
 }
 
 func (st *socketTransport) Receive(ctx context.Context) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = st.conn.SetReadDeadline(deadline)
+	}
+	defer st.conn.SetReadDeadline(time.Time{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = st.conn.SetReadDeadline(time.Now())
+	})
+	defer stop()
+
 	// Read 4-byte length prefix
 	header := make([]byte, 4)
 	if _, err := io.ReadFull(st.conn, header); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("failed to read header: %w", err)
 	}
 
 	length := binary.BigEndian.Uint32(header)
+	if length > maxMessageSize {
+		return nil, fmt.Errorf("message too large: %d bytes (max %d)", length, maxMessageSize)
+	}
 	data := make([]byte, length)
 	if _, err := io.ReadFull(st.conn, data); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("failed to read data: %w", err)
 	}
 	return data, nil
@@ -68,8 +126,32 @@ type socketListener struct {
 }
 
 func (sl *socketListener) Accept(ctx context.Context) (transport.Transport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	// UnixListener supports deadlines, which lets us honor context deadlines
+	// and cancellation without permanently closing the listener.
+	deadlineSetter, hasDeadline := sl.listener.(interface{ SetDeadline(time.Time) error })
+	if hasDeadline {
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = deadlineSetter.SetDeadline(deadline)
+		}
+		defer deadlineSetter.SetDeadline(time.Time{})
+		stop := context.AfterFunc(ctx, func() {
+			_ = deadlineSetter.SetDeadline(time.Now())
+		})
+		defer stop()
+	}
+
 	conn, err := sl.listener.Accept()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("failed to accept connection: %w", err)
 	}
 	return &socketTransport{conn: conn}, nil
@@ -90,8 +172,15 @@ func (sl *socketListener) Addr() string {
 type socketDialer struct{}
 
 func (sd *socketDialer) Dial(ctx context.Context, address string) (transport.Transport, error) {
-	conn, err := net.Dial("unix", address)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "unix", address)
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("failed to dial socket: %w", err)
 	}
 	return &socketTransport{conn: conn}, nil

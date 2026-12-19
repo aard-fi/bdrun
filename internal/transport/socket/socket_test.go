@@ -1,9 +1,15 @@
 package socket
 
 import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func shortTempDir(t *testing.T) string {
@@ -89,5 +95,86 @@ func TestCheckSocketPermissions(t *testing.T) {
 	}
 	if err := CheckSocketPermissions(address, 0600); err != nil {
 		t.Errorf("Expected mode 0600 to be accepted: %v", err)
+	}
+}
+
+func TestReceiveRejectsOversizedMessage(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	header := make([]byte, 4)
+	binary.BigEndian.PutUint32(header, maxMessageSize+1)
+	go func() {
+		_, _ = serverConn.Write(header)
+	}()
+
+	st := &socketTransport{conn: clientConn}
+	if _, err := st.Receive(context.Background()); err == nil {
+		t.Fatal("expected oversized message to be rejected")
+	}
+}
+
+func TestReceiveHonorsContextCancellation(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	st := &socketTransport{conn: clientConn}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if _, err := st.Receive(ctx); err == nil {
+		t.Fatal("expected receive to fail on context cancellation")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Receive took too long to honor context: %v", elapsed)
+	}
+}
+
+func TestSendSerializesConcurrentFrames(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	sender := &socketTransport{conn: clientConn}
+	receiver := &socketTransport{conn: serverConn}
+
+	payloads := [][]byte{
+		bytes.Repeat([]byte("a"), 8192),
+		bytes.Repeat([]byte("b"), 8192),
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 2)
+	for _, payload := range payloads {
+		wg.Add(1)
+		go func(data []byte) {
+			defer wg.Done()
+			if err := sender.Send(context.Background(), data); err != nil {
+				errCh <- err
+			}
+		}(payload)
+	}
+
+	received := make([][]byte, 0, 2)
+	for i := 0; i < 2; i++ {
+		data, err := receiver.Receive(context.Background())
+		if err != nil {
+			t.Fatalf("Receive %d failed: %v", i, err)
+		}
+		received = append(received, data)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("Send failed: %v", err)
+	}
+
+	for _, data := range received {
+		if !bytes.Equal(data, payloads[0]) && !bytes.Equal(data, payloads[1]) {
+			t.Fatalf("received corrupted frame of length %d", len(data))
+		}
 	}
 }
