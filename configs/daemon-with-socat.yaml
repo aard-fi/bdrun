@@ -92,8 +92,8 @@ hooks:
 # For production use, you should:
 # 1. Use firewall rules to restrict access to the TCP port
 # 2. Use SSH tunneling instead: ssh -L 12345:localhost:12345 user@host
-# 3. Wait for the relay server with proper authentication (Phase 3)
-# 4. Use TLS with client certificates if you must expose it directly
+# 3. Wait for the relay server with proper authentication (Phase 3, not yet implemented)
+# 4. Use TLS via a separate proxy (e.g. socat SSL) or SSH; bdrun's security.tls/auth fields are reserved and not implemented yet
 #
 # Example with TLS (requires socat compiled with SSL support):
 # post_start:

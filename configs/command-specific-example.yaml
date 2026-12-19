@@ -14,14 +14,14 @@ transport:
   address: ~/.bdrun/bdrun.sock
   options: {}
 
-# Security settings (optional)
+# Security settings (optional; TLS and non-"none" auth are not implemented yet)
 security:
   tls:
     enabled: false
   auth:
     type: none
 
-# Callback settings (not used for socket transport)
+# Callback settings (reserved/future; must stay disabled in this build)
 callback:
   enabled: false
 

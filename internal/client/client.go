@@ -51,6 +51,10 @@ type Client struct {
 
 // NewClient creates a new client instance
 func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
+	if err := config.ValidateClientConfigFeatures(cfg); err != nil {
+		return nil, err
+	}
+
 	// Run pre-start hooks (e.g., start socat proxy)
 	var cleanupHooks []string
 	var startedHooks []string

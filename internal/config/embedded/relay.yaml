@@ -1,4 +1,4 @@
-# Embedded relay configuration (placeholder)
+# Embedded relay configuration (placeholder; relay server not implemented yet)
 dns:
   enabled: false
 

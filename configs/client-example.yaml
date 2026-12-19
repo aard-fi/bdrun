@@ -12,13 +12,14 @@ transport:
   options: {}
 
 # Security settings (minimal for local socket)
+# TLS and non-"none" auth are reserved/future and rejected if enabled.
 security:
   tls:
     enabled: false
   auth:
     type: none
 
-# Callback settings (not used for socket transport)
+# Callback settings (reserved/future; must stay disabled in this build)
 callback:
   enabled: false
 

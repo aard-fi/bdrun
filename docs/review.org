@@ -174,7 +174,7 @@
     =setupLogging= only handles daemon file output; =level= and =format=
     are TODO, and client/multi-call use of logging config is absent.
 
-  - [ ] *F20 (low) — TLS/auth/callback/relay/research not implemented*
+  - [X] *F20 (low) — TLS/auth/callback/relay/research not implemented*
     :PROPERTIES:
     :FILES: internal/config configs docs
     :END:

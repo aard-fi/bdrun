@@ -1,6 +1,6 @@
 # Multi-Call Binary Support
 
-bdrun-socket supports multi-call binary mode, similar to BusyBox. When invoked under any name other than the three main binaries (`bdrun-socket`, `bdrun-relay`, `bdrun-research`), it automatically executes that command remotely without parsing any arguments.
+bdrun-socket supports multi-call binary mode, similar to BusyBox. When invoked under any name other than the three main binaries (`bdrun-socket`, and the reserved future names `bdrun-relay` and `bdrun-research`), it automatically executes that command remotely without parsing any arguments. Only `bdrun-socket` is implemented in this build; the other two names are reserved so they are not treated as remote commands.
 
 ## Overview
 

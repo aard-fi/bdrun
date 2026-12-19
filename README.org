@@ -6,11 +6,11 @@
 
 * Introduction
 
-BDRun (BackDoor Run) is a command execution proxy system designed for container-to-host command execution and security research. This tool builds in two variants - =bdrun-socket= and =bdrun-research=.
+BDRun (BackDoor Run) is a command execution proxy system designed for container-to-host command execution and security research. This build provides =bdrun-socket=.
 
 =bdrun-socket= aims to have a somewhat controllable code base for executing specific commands on a host from an environment that typically would not be able to do so (like a container).
 
-The research variant adds transports other than sockets as well as connection proxy and some logic to try to break out of (or into) controlled environments.
+The names =bdrun-relay= and =bdrun-research= are reserved for future relay and research variants (additional transports, connection proxy, and breakout logic). They are not implemented yet; TLS, token/mutual-TLS auth, and callback connections are parsed but rejected if enabled.
 
 #+BEGIN_EXAMPLE
 ┌─────────────────┐                               ┌──────────────────┐

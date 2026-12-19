@@ -129,7 +129,7 @@ func TestCommandValidator_AllowedArgs(t *testing.T) {
 			Regex:   false,
 			AllowedArgs: []string{
 				"^(run|ps|images|exec)$", // First arg must be subcommand
-				".*",                      // Other args allowed
+				".*",                     // Other args allowed
 			},
 			AllowPTY: true,
 		},

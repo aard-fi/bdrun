@@ -43,6 +43,10 @@ type Daemon struct {
 
 // NewDaemon creates a new daemon instance
 func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
+	if err := config.ValidateDaemonConfigFeatures(cfg); err != nil {
+		return nil, err
+	}
+
 	daemonCtx, cancel := context.WithCancel(ctx)
 
 	// Create hook manager

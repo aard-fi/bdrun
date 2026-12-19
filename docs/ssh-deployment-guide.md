@@ -361,16 +361,7 @@ execution:
 ```
 
 ### Add Authentication
-For production, add token authentication:
-```yaml
-# In daemon config:
-security:
-  auth:
-    type: token
-    token: "your-secret-token-here"
-
-# Client will need matching config
-```
+Token authentication is not implemented in this build; the `security.auth` fields are reserved for future work and configurations with `type` other than `none` are rejected. For production, rely on SSH key authentication plus a localhost-only tunnel and socket permissions (or terminate TLS in a separate proxy such as `socat` with SSL).
 
 ---
 

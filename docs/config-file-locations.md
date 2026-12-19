@@ -98,9 +98,9 @@ ln -s bdrun-socket podman
 #   (built-in defaults)
 ```
 
-## Relay Mode (`bdrun-relay` - future)
+## Relay Mode (`bdrun-relay` - future, not implemented)
 
-Search order (first match wins):
+The relay binary/config loader are reserved for future work. When it exists, search order will be (first match wins):
 
 1. **`-c/--config` flag** - Explicit path specified on command line
 2. **`./relay.yaml`** - Current working directory

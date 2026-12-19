@@ -78,11 +78,11 @@ security:
     required_mode: 0600  # Must be 0600 or 0700
     warn_only: false     # If true, warn but continue; if false, fail on insecure permissions
 
-  # TLS configuration (not used for Unix sockets)
+  # TLS configuration (reserved/future; must stay disabled in this build)
   tls:
     enabled: false
 
-  # Authentication (not needed for local Unix socket)
+  # Authentication (reserved/future; only "none" is supported in this build)
   auth:
     type: none
 

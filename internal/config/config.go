@@ -83,15 +83,17 @@ type PTYConfig struct {
 	DefaultCols uint16 `yaml:"default_cols" mapstructure:"default_cols"`
 }
 
-// SecurityConfig defines security-related configuration
+// SecurityConfig defines security-related configuration.
+// TLS and non-"none" auth are reserved for future transports and are rejected
+// by the current socket transport if enabled.
 type SecurityConfig struct {
 	// Socket permission settings
 	SocketPermissions SocketPermsConfig `yaml:"socket_permissions" mapstructure:"socket_permissions"`
 
-	// TLS configuration (for network transports)
+	// TLS configuration (reserved; not implemented in this build)
 	TLS TLSConfig `yaml:"tls" mapstructure:"tls"`
 
-	// Authentication (for relay connections)
+	// Authentication (reserved; only "none" is supported in this build)
 	Auth AuthConfig `yaml:"auth" mapstructure:"auth"`
 }
 
@@ -123,7 +125,7 @@ type ClientConfig struct {
 	Transport TransportConfig `yaml:"transport" mapstructure:"transport"`
 	Security  SecurityConfig  `yaml:"security" mapstructure:"security"`
 
-	// Callback/reverse connection settings
+	// Callback/reverse connection settings (reserved; not implemented in this build)
 	Callback CallbackConfig `yaml:"callback" mapstructure:"callback"`
 
 	Logging LoggingConfig `yaml:"logging" mapstructure:"logging"`
