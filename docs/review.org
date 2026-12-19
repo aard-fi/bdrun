@@ -49,7 +49,7 @@
     and make the client's forwarded vars compatible with the documented
     behavior.
 
-  - [ ] *F5 (high) — =handlePTYResize= nil dereference crashes daemon*
+  - [X] *F5 (high) — =handlePTYResize= nil dereference crashes daemon*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go internal/client/client.go
     :END:

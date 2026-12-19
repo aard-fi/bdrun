@@ -451,6 +451,13 @@ func (d *Daemon) handlePTYResize(msg *protocol.Message) (*protocol.Message, erro
 		return nil, fmt.Errorf("execution not found: %s", resize.ExecId)
 	}
 
+	if resize.Size == nil {
+		return nil, fmt.Errorf("PTY resize missing terminal size")
+	}
+	if !exec.UsesPTY {
+		return nil, fmt.Errorf("execution %s is not using a PTY", resize.ExecId)
+	}
+
 	// Resize PTY
 	ptySize := &PTYSize{
 		Rows: uint16(resize.Size.Rows),

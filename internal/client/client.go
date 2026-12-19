@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sync"
 	"syscall"
 	"time"
@@ -26,6 +27,7 @@ type Client struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
+	sendMu       sync.Mutex
 	sequence     uint64
 	cleanupHooks []string // Socket paths to cleanup on exit
 }
@@ -166,9 +168,49 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 		}()
 	}
 
-	// Create context for stdin forwarder
+	// Create context for stdin forwarder and terminal resize forwarder
 	stdinCtx, stdinCancel := context.WithCancel(c.ctx)
 	defer stdinCancel()
+
+	// Start terminal resize forwarder when running in a terminal
+	if isTerminal {
+		winchCh := make(chan os.Signal, 1)
+		signal.Notify(winchCh, syscall.SIGWINCH)
+		defer signal.Stop(winchCh)
+		go func() {
+			for {
+				select {
+				case <-stdinCtx.Done():
+					return
+				case <-winchCh:
+					cols, rows, err := term.GetSize(int(os.Stdin.Fd()))
+					if err != nil {
+						continue
+					}
+					resizeProto := &protocol.PTYResize{
+						ExecId: resp.ExecId,
+						Size: &protocol.TerminalSize{
+							Rows: uint32(rows),
+							Cols: uint32(cols),
+						},
+					}
+					payload, err := proto.Marshal(resizeProto)
+					if err != nil {
+						continue
+					}
+					msg := &protocol.Message{
+						ConnectionId: "client-001",
+						Sequence:     c.nextSequence(),
+						Type:         protocol.MessageType_PTY_RESIZE,
+						Payload:      payload,
+					}
+					if err := c.sendMessage(msg); err != nil {
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	// Start stdin forwarder
 	stdinDone := make(chan struct{})
@@ -302,6 +344,8 @@ func (c *Client) sendMessage(msg *protocol.Message) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal message: %w", err)
 	}
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
 	return c.transport.Send(c.ctx, data)
 }
 
