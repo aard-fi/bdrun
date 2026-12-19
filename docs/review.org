@@ -207,7 +207,7 @@
     is logged as an error. Use session context and treat EOF as normal
     disconnect.
 
-  - [ ] *F24 (low) — Daemon =Shutdown= does not close active connections*
+  - [X] *F24 (low) — Daemon =Shutdown= does not close active connections*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go
     :END:

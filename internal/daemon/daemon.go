@@ -42,6 +42,10 @@ type Daemon struct {
 	execMu      sync.RWMutex
 	ctx         context.Context
 	cancel      context.CancelFunc
+
+	connMu       sync.Mutex
+	connections  map[*Session]struct{}
+	shuttingDown bool
 }
 
 // NewDaemon creates a new daemon instance
@@ -133,6 +137,7 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 		hookManager: hookManager,
 		sessions:    make(map[string]*Session),
 		executions:  make(map[string]*CommandExecution),
+		connections: make(map[*Session]struct{}),
 		ctx:         daemonCtx,
 		cancel:      cancel,
 	}, nil
@@ -169,6 +174,10 @@ func (d *Daemon) Run() error {
 			continue
 		}
 
+		if d.ctx.Err() != nil {
+			trans.Close()
+			return nil
+		}
 		// Handle connection in goroutine
 		go d.handleConnection(trans)
 	}
@@ -186,10 +195,47 @@ func isNormalDisconnect(err error, sessionCtx context.Context) bool {
 	return sessionCtx != nil && sessionCtx.Err() != nil
 }
 
+// trackConnection registers a session so Shutdown can close its transport and
+// unblock a pending Receive. It returns false if shutdown has already begun.
+func (d *Daemon) trackConnection(session *Session) bool {
+	d.connMu.Lock()
+	defer d.connMu.Unlock()
+	if d.shuttingDown {
+		return false
+	}
+	if d.connections == nil {
+		d.connections = make(map[*Session]struct{})
+	}
+	d.connections[session] = struct{}{}
+	return true
+}
+
+func (d *Daemon) untrackConnection(session *Session) {
+	d.connMu.Lock()
+	delete(d.connections, session)
+	d.connMu.Unlock()
+}
+
+// closeConnections marks the daemon as shutting down and closes every active
+// session transport so blocked reads return even if a transport ignores
+// context cancellation.
+func (d *Daemon) closeConnections() {
+	d.connMu.Lock()
+	d.shuttingDown = true
+	sessions := make([]*Session, 0, len(d.connections))
+	for session := range d.connections {
+		sessions = append(sessions, session)
+	}
+	d.connMu.Unlock()
+
+	for _, session := range sessions {
+		session.cancel()
+		_ = session.Transport.Close()
+	}
+}
+
 // handleConnection handles a single client connection
 func (d *Daemon) handleConnection(trans transport.Transport) {
-	defer trans.Close()
-
 	slog.Debug("New connection", "remote", trans.RemoteAddr())
 
 	// Create session
@@ -200,6 +246,15 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		ctx:       sessionCtx,
 		cancel:    sessionCancel,
 	}
+	if !d.trackConnection(session) {
+		sessionCancel()
+		_ = trans.Close()
+		return
+	}
+	defer func() {
+		d.untrackConnection(session)
+		_ = trans.Close()
+	}()
 
 	// Start sender goroutine
 	senderDone := make(chan struct{})
@@ -668,6 +723,7 @@ func (d *Daemon) sendMessage(trans transport.Transport, msg *protocol.Message) e
 // Shutdown gracefully shuts down the daemon
 func (d *Daemon) Shutdown() error {
 	d.cancel()
+	d.closeConnections()
 
 	// Kill all running executions
 	d.execMu.Lock()
