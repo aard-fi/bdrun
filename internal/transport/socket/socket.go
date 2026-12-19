@@ -127,7 +127,8 @@ func (st *socketTransport) RemoteAddr() string {
 // socketListener implements Listener for Unix sockets
 type socketListener struct {
 	listener net.Listener
-	path     string
+	path     string // set only for unix sockets
+	network  string
 }
 
 func (sl *socketListener) Accept(ctx context.Context) (transport.Transport, error) {
@@ -164,8 +165,9 @@ func (sl *socketListener) Accept(ctx context.Context) (transport.Transport, erro
 
 func (sl *socketListener) Close() error {
 	err := sl.listener.Close()
-	// Clean up socket file
-	os.Remove(sl.path)
+	if sl.path != "" {
+		os.Remove(sl.path)
+	}
 	return err
 }
 
@@ -173,20 +175,27 @@ func (sl *socketListener) Addr() string {
 	return sl.listener.Addr().String()
 }
 
-// socketDialer implements Dialer for Unix sockets
-type socketDialer struct{}
+// socketDialer implements Dialer for Unix or TCP sockets depending on the
+// configured network option.
+type socketDialer struct {
+	network string
+}
 
 func (sd *socketDialer) Dial(ctx context.Context, address string) (transport.Transport, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	network := sd.network
+	if network == "" {
+		network = "unix"
+	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "unix", address)
+	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		return nil, fmt.Errorf("failed to dial socket: %w", err)
+		return nil, fmt.Errorf("failed to dial %s socket: %w", network, err)
 	}
 	return &socketTransport{conn: conn}, nil
 }
@@ -226,10 +235,46 @@ func prepareSocketPath(address string) error {
 	return nil
 }
 
+// networkFromConfig returns "unix" (default) or "tcp" from the transport
+// options. Other networks are rejected rather than silently treated as Unix.
+func networkFromConfig(config map[string]interface{}) (string, error) {
+	if config == nil {
+		return "unix", nil
+	}
+	v, ok := config["network"]
+	if !ok || v == nil {
+		return "unix", nil
+	}
+	network, ok := v.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid network option type %T", v)
+	}
+	switch network {
+	case "", "unix":
+		return "unix", nil
+	case "tcp", "tcp4", "tcp6":
+		return network, nil
+	default:
+		return "", fmt.Errorf("unsupported socket network: %s", network)
+	}
+}
+
 func (sf *socketFactory) CreateListener(config map[string]interface{}) (transport.Listener, error) {
 	address, ok := config["address"].(string)
 	if !ok {
 		return nil, fmt.Errorf("socket listener requires 'address' config")
+	}
+	network, err := networkFromConfig(config)
+	if err != nil {
+		return nil, err
+	}
+
+	if network != "unix" {
+		listener, err := net.Listen(network, address)
+		if err != nil {
+			return nil, fmt.Errorf("failed to listen on %s socket: %w", network, err)
+		}
+		return &socketListener{listener: listener, network: network}, nil
 	}
 
 	var perms os.FileMode
@@ -270,11 +315,15 @@ func (sf *socketFactory) CreateListener(config map[string]interface{}) (transpor
 		}
 	}
 
-	return &socketListener{listener: listener, path: address}, nil
+	return &socketListener{listener: listener, path: address, network: "unix"}, nil
 }
 
 func (sf *socketFactory) CreateDialer(config map[string]interface{}) (transport.Dialer, error) {
-	return &socketDialer{}, nil
+	network, err := networkFromConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return &socketDialer{network: network}, nil
 }
 
 // parseFileMode converts permission values from YAML/Viper into an os.FileMode.

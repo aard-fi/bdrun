@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aard-fi/bdrun/internal/transport"
 )
 
 func shortTempDir(t *testing.T) string {
@@ -232,4 +234,70 @@ func TestCreateListenerReplacesStaleSocket(t *testing.T) {
 		t.Fatalf("CreateListener failed to replace stale socket: %v", err)
 	}
 	defer listener.Close()
+}
+
+func TestTCPTransportRoundTrip(t *testing.T) {
+	factory := &socketFactory{}
+	listener, err := factory.CreateListener(map[string]interface{}{
+		"address": "127.0.0.1:0",
+		"network": "tcp",
+	})
+	if err != nil {
+		t.Fatalf("CreateListener tcp: %v", err)
+	}
+	defer listener.Close()
+
+	dialer, err := factory.CreateDialer(map[string]interface{}{"network": "tcp"})
+	if err != nil {
+		t.Fatalf("CreateDialer tcp: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	accepted := make(chan transport.Transport, 1)
+	go func() {
+		tr, err := listener.Accept(ctx)
+		if err == nil {
+			accepted <- tr
+		}
+	}()
+
+	clientTr, err := dialer.Dial(ctx, listener.Addr())
+	if err != nil {
+		t.Fatalf("Dial tcp: %v", err)
+	}
+	defer clientTr.Close()
+
+	var serverTr transport.Transport
+	select {
+	case serverTr = <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("tcp accept timed out")
+	}
+	defer serverTr.Close()
+
+	if err := clientTr.Send(ctx, []byte("hello tcp")); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	got, err := serverTr.Receive(ctx)
+	if err != nil {
+		t.Fatalf("Receive: %v", err)
+	}
+	if string(got) != "hello tcp" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestUnsupportedNetworkRejected(t *testing.T) {
+	factory := &socketFactory{}
+	if _, err := factory.CreateListener(map[string]interface{}{
+		"address": "127.0.0.1:0",
+		"network": "udp",
+	}); err == nil {
+		t.Fatal("expected unsupported network error for listener")
+	}
+	if _, err := factory.CreateDialer(map[string]interface{}{"network": "udp"}); err == nil {
+		t.Fatal("expected unsupported network error for dialer")
+	}
 }

@@ -159,7 +159,7 @@
     SSH docs show =bdrun-socket --config foo.yaml cmd=; client mode treats
     =--config= as the remote command. Implement the flag or fix docs/help.
 
-  - [ ] *F18 (medium) — TCP transport advertised but not implemented*
+  - [X] *F18 (medium) — TCP transport advertised but not implemented*
     :PROPERTIES:
     :FILES: internal/transport/socket/socket.go configs/*.yaml
     :END:

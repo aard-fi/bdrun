@@ -93,7 +93,11 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 
 	// Verify socket permissions after creating the listener so the configured
 	// required_mode is actually enforced (or warned about when warn_only is set).
-	if cfg.Transport.Type == "socket" && cfg.Security.SocketPermissions.RequiredMode != 0 {
+	network := "unix"
+	if v, ok := cfg.Transport.Options["network"].(string); ok && v != "" {
+		network = v
+	}
+	if cfg.Transport.Type == "socket" && network == "unix" && cfg.Security.SocketPermissions.RequiredMode != 0 {
 		if err := socket.CheckSocketPermissions(cfg.Transport.Address, cfg.Security.SocketPermissions.RequiredMode); err != nil {
 			if cfg.Security.SocketPermissions.WarnOnly {
 				log.Printf("WARNING: %v", err)
