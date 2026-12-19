@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 
 	"github.com/aard-fi/bdrun/internal/transport"
 )
@@ -119,13 +120,18 @@ func (sf *socketFactory) CreateListener(config map[string]interface{}) (transpor
 		return nil, fmt.Errorf("failed to listen on socket: %w", err)
 	}
 
-	// Check permissions if specified
+	// Apply socket permissions if specified. Depending on whether the value
+	// came from config security.socket_permissions or transport.options it may
+	// be an os.FileMode or a plain integer from YAML/Viper.
 	if permsInterface, ok := config["permissions"]; ok {
-		if perms, ok := permsInterface.(os.FileMode); ok {
-			if err := os.Chmod(address, perms); err != nil {
-				listener.Close()
-				return nil, fmt.Errorf("failed to set socket permissions: %w", err)
-			}
+		perms, err := parseFileMode(permsInterface)
+		if err != nil {
+			listener.Close()
+			return nil, fmt.Errorf("invalid socket permissions: %w", err)
+		}
+		if err := os.Chmod(address, perms); err != nil {
+			listener.Close()
+			return nil, fmt.Errorf("failed to set socket permissions: %w", err)
 		}
 	}
 
@@ -136,17 +142,51 @@ func (sf *socketFactory) CreateDialer(config map[string]interface{}) (transport.
 	return &socketDialer{}, nil
 }
 
-// CheckSocketPermissions checks if socket permissions are secure
-func CheckSocketPermissions(path string) error {
+// parseFileMode converts permission values from YAML/Viper into an os.FileMode.
+// Numeric YAML values such as 0600 arrive as integers; quoted values arrive as
+// octal strings.
+func parseFileMode(v interface{}) (os.FileMode, error) {
+	switch m := v.(type) {
+	case os.FileMode:
+		return m.Perm(), nil
+	case int:
+		return os.FileMode(m).Perm(), nil
+	case int32:
+		return os.FileMode(m).Perm(), nil
+	case int64:
+		return os.FileMode(m).Perm(), nil
+	case uint32:
+		return os.FileMode(m).Perm(), nil
+	case uint64:
+		return os.FileMode(m).Perm(), nil
+	case string:
+		parsed, err := strconv.ParseUint(m, 8, 32)
+		if err != nil {
+			return 0, fmt.Errorf("cannot parse mode %q as octal: %w", m, err)
+		}
+		return os.FileMode(parsed).Perm(), nil
+	default:
+		return 0, fmt.Errorf("unsupported permissions type %T", v)
+	}
+}
+
+// CheckSocketPermissions checks that the socket does not grant permissions
+// beyond requiredMode (for example, requiredMode 0600 rejects any group or
+// other access).
+func CheckSocketPermissions(path string, requiredMode os.FileMode) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("failed to stat socket: %w", err)
 	}
 
-	mode := info.Mode()
-	if mode&0077 != 0 {
-		return fmt.Errorf("WARNING: socket %s has insecure permissions %o (should be 0600 or 0700)",
-			path, mode.Perm())
+	required := requiredMode.Perm()
+	if required == 0 {
+		required = 0600
+	}
+	actual := info.Mode().Perm()
+	if actual&^required != 0 {
+		return fmt.Errorf("socket %s has insecure permissions %04o (required at most %04o)",
+			path, actual, required)
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/aard-fi/bdrun/internal/config"
 	"github.com/aard-fi/bdrun/internal/protocol"
 	"github.com/aard-fi/bdrun/internal/transport"
+	"github.com/aard-fi/bdrun/internal/transport/socket"
 )
 
 // Session represents a client connection session
@@ -88,6 +89,20 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("failed to create listener: %w", err)
+	}
+
+	// Verify socket permissions after creating the listener so the configured
+	// required_mode is actually enforced (or warned about when warn_only is set).
+	if cfg.Transport.Type == "socket" && cfg.Security.SocketPermissions.RequiredMode != 0 {
+		if err := socket.CheckSocketPermissions(cfg.Transport.Address, cfg.Security.SocketPermissions.RequiredMode); err != nil {
+			if cfg.Security.SocketPermissions.WarnOnly {
+				log.Printf("WARNING: %v", err)
+			} else {
+				listener.Close()
+				cancel()
+				return nil, fmt.Errorf("socket permission check failed: %w", err)
+			}
+		}
 	}
 
 	// Run post-start hooks (after listener is created)
@@ -343,9 +358,6 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 	d.executions[execID] = exec
 	d.execMu.Unlock()
 
-	// Start output streaming (in background)
-	go d.streamOutput(session, exec)
-
 	// Create response
 	resp := &protocol.CommandResponse{
 		ExecId:  execID,
@@ -355,13 +367,26 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 	if err != nil {
 		return nil, err
 	}
-
-	return &protocol.Message{
+	respMsg := &protocol.Message{
 		ConnectionId: msg.ConnectionId,
 		Sequence:     msg.Sequence + 1,
 		Type:         protocol.MessageType_COMMAND_RESPONSE,
 		Payload:      respData,
-	}, nil
+	}
+
+	// Queue the response before starting output streaming. streamOutput emits
+	// stdout/stderr (including EOF markers) immediately, and the client expects
+	// COMMAND_RESPONSE before any stream data on the same connection.
+	select {
+	case session.SendCh <- respMsg:
+	case <-session.ctx.Done():
+		return nil, session.ctx.Err()
+	}
+
+	// Start output streaming (in background)
+	go d.streamOutput(session, exec)
+
+	return nil, nil
 }
 
 // handleStdinData handles stdin data for a running command
