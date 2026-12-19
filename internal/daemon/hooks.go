@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/aard-fi/bdrun/internal/config"
 )
@@ -78,6 +77,12 @@ func (hm *HookManager) runSyncHook(hook config.HookCommand) error {
 
 	// Set environment
 	cmd.Env = os.Environ()
+
+	// Add BDRUN_EXECUTABLE so hooks can access the current binary path
+	if exePath, err := os.Executable(); err == nil {
+		cmd.Env = append(cmd.Env, "BDRUN_EXECUTABLE="+exePath)
+	}
+
 	if len(hook.Env) > 0 {
 		cmd.Env = append(cmd.Env, hook.Env...)
 	}
@@ -112,6 +117,12 @@ func (hm *HookManager) runAsyncHook(hook config.HookCommand, monitored bool) err
 
 	// Set environment
 	cmd.Env = os.Environ()
+
+	// Add BDRUN_EXECUTABLE so hooks can access the current binary path
+	if exePath, err := os.Executable(); err == nil {
+		cmd.Env = append(cmd.Env, "BDRUN_EXECUTABLE="+exePath)
+	}
+
 	if len(hook.Env) > 0 {
 		cmd.Env = append(cmd.Env, hook.Env...)
 	}
@@ -205,88 +216,4 @@ func (hm *HookManager) Shutdown() {
 	// Wait a bit for graceful shutdown, then force kill
 	// TODO: Make this configurable
 	// For now, we let the OS clean up when the daemon exits
-}
-
-// RunClientPreStartHooks runs client-side pre-start hooks
-// Checks if hook creates socket and skips if socket already exists
-func RunClientPreStartHooks(hooks []config.HookCommand, socketPath string) error {
-	ctx := context.Background()
-
-	for _, hook := range hooks {
-		// If this hook creates the socket, check if it already exists
-		if hook.CreatesSocket {
-			if _, err := os.Stat(socketPath); err == nil {
-				log.Printf("Socket %s already exists, skipping socket-creating hook: %s", socketPath, hook.Description)
-				continue
-			}
-		}
-
-		desc := hook.Description
-		if desc == "" {
-			desc = hook.Command
-		}
-
-		log.Printf("Running client pre-start hook: %s", desc)
-
-		cmd := exec.CommandContext(ctx, hook.Command, hook.Args...)
-
-		// Set working directory
-		if hook.WorkingDir != "" {
-			cmd.Dir = hook.WorkingDir
-		}
-
-		// Set environment
-		cmd.Env = os.Environ()
-		if len(hook.Env) > 0 {
-			cmd.Env = append(cmd.Env, hook.Env...)
-		}
-
-		// For socket-creating hooks, run in background and wait for socket
-		if hook.CreatesSocket {
-			// Redirect output
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-
-			// Set process group
-			cmd.SysProcAttr = &syscall.SysProcAttr{
-				Setpgid: true,
-			}
-
-			if err := cmd.Start(); err != nil {
-				return fmt.Errorf("failed to start socket-creating hook '%s': %w", desc, err)
-			}
-
-			log.Printf("Socket-creating hook started (PID %d): %s", cmd.Process.Pid, desc)
-			log.Printf("Waiting for socket %s to be created...", socketPath)
-
-			// Wait for socket to appear (up to 10 seconds)
-			for i := 0; i < 100; i++ {
-				if _, err := os.Stat(socketPath); err == nil {
-					log.Printf("Socket %s created successfully", socketPath)
-					return nil
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-
-			// Timeout waiting for socket
-			// Kill the process
-			if cmd.Process != nil {
-				pgid, _ := syscall.Getpgid(cmd.Process.Pid)
-				syscall.Kill(-pgid, syscall.SIGTERM)
-			}
-			return fmt.Errorf("timeout waiting for socket %s from hook '%s'", socketPath, desc)
-		} else {
-			// Non-socket-creating hook: run synchronously
-			cmd.Stdout = os.Stdout
-			cmd.Stderr = os.Stderr
-
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("hook '%s' failed: %w", desc, err)
-			}
-
-			log.Printf("Client pre-start hook completed: %s", desc)
-		}
-	}
-
-	return nil
 }

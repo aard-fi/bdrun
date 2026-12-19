@@ -373,6 +373,12 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 
 		// Set environment
 		cmd.Env = os.Environ()
+
+		// Add BDRUN_EXECUTABLE so hooks can access the current binary path
+		if exePath, err := os.Executable(); err == nil {
+			cmd.Env = append(cmd.Env, "BDRUN_EXECUTABLE="+exePath)
+		}
+
 		if len(hook.Env) > 0 {
 			cmd.Env = append(cmd.Env, hook.Env...)
 		}
@@ -400,8 +406,13 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 				log.Printf("Warning: failed to track hook PID: %v", err)
 			}
 
-			// Wait for socket to appear (up to 10 seconds)
-			for i := 0; i < 100; i++ {
+			// Wait for socket to appear (configurable timeout, default 10s)
+			timeout := hook.SocketTimeout
+			if timeout <= 0 {
+				timeout = 10 * time.Second
+			}
+			deadline := time.Now().Add(timeout)
+			for {
 				if _, err := os.Stat(socketPath); err == nil {
 					log.Printf("Socket %s created successfully", socketPath)
 
@@ -413,18 +424,19 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 					// Continue to next hook (don't return - there may be more hooks)
 					break
 				}
-				time.Sleep(100 * time.Millisecond)
-
-				// Check if we timed out
-				if i == 99 {
-					// Timeout waiting for socket
-					// Kill the process
+				if time.Now().After(deadline) {
+					// Timeout waiting for socket; kill the hook process group.
 					if cmd.Process != nil {
-						pgid, _ := syscall.Getpgid(cmd.Process.Pid)
-						syscall.Kill(-pgid, syscall.SIGTERM)
+						if pgid, err := syscall.Getpgid(cmd.Process.Pid); err == nil && pgid > 0 {
+							syscall.Kill(-pgid, syscall.SIGTERM)
+						} else {
+							cmd.Process.Kill()
+						}
 					}
+					_ = cleanupTrackedHook(socketPath)
 					return nil, fmt.Errorf("timeout waiting for socket %s from hook '%s'", socketPath, desc)
 				}
+				time.Sleep(100 * time.Millisecond)
 			}
 		} else {
 			// Non-socket-creating hook: run synchronously
