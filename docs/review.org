@@ -127,7 +127,7 @@
     context cancellation as a clean shutdown and return nil (or sentinel)
     appropriately.
 
-  - [ ] *F14 (medium) — =make socket-embedded= is broken*
+  - [X] *F14 (medium) — =make socket-embedded= is broken*
     :PROPERTIES:
     :FILES: Makefile
     :END:

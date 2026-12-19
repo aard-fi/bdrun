@@ -1,4 +1,4 @@
-.PHONY: all build build-all clean proto socket research relay test deps
+.PHONY: all build build-all clean proto socket test deps
 
 # Variables
 PROTO_DIR := proto
@@ -19,7 +19,7 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime
 
 # Build targets for different platforms
 PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64
-BINARIES := bdrun-socket bdrun-research bdrun-relay
+BINARIES := bdrun-socket
 
 # Default target - build for current platform
 all: proto socket
@@ -43,20 +43,11 @@ socket: proto
 # Alias kept for convenience / README compatibility
 build: socket
 
-research: proto
-	go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research ./cmd/bdrun-research
-
-relay: proto
-	go build -ldflags "$(LDFLAGS)" -o bin/bdrun-relay ./cmd/bdrun-relay
-
 # Build for all platforms (currently only socket is implemented)
 build-all: proto
 	@echo "Building for all platforms..."
 	@$(MAKE) build-socket-all
 	@echo "Build complete! Binaries in bin/"
-	@echo ""
-	@echo "Note: bdrun-research and bdrun-relay are not yet implemented"
-	@echo "      Use 'make build-research-all' and 'make build-relay-all' when ready"
 
 # Build socket binary for all platforms
 build-socket-all: proto
@@ -65,22 +56,6 @@ build-socket-all: proto
 	GOOS=linux GOARCH=arm64 go build -tags socket -ldflags "$(LDFLAGS)" -o bin/bdrun-socket-linux-arm64 ./cmd/bdrun-socket
 	GOOS=darwin GOARCH=amd64 go build -tags socket -ldflags "$(LDFLAGS)" -o bin/bdrun-socket-darwin-amd64 ./cmd/bdrun-socket
 	GOOS=darwin GOARCH=arm64 go build -tags socket -ldflags "$(LDFLAGS)" -o bin/bdrun-socket-darwin-arm64 ./cmd/bdrun-socket
-
-# Build research binary for all platforms
-build-research-all: proto
-	@echo "Building bdrun-research for all platforms..."
-	GOOS=linux GOARCH=amd64 go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research-linux-amd64 ./cmd/bdrun-research
-	GOOS=linux GOARCH=arm64 go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research-linux-arm64 ./cmd/bdrun-research
-	GOOS=darwin GOARCH=amd64 go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research-darwin-amd64 ./cmd/bdrun-research
-	GOOS=darwin GOARCH=arm64 go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research-darwin-arm64 ./cmd/bdrun-research
-
-# Build relay binary for all platforms
-build-relay-all: proto
-	@echo "Building bdrun-relay for all platforms..."
-	GOOS=linux GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/bdrun-relay-linux-amd64 ./cmd/bdrun-relay
-	GOOS=linux GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/bdrun-relay-linux-arm64 ./cmd/bdrun-relay
-	GOOS=darwin GOARCH=amd64 go build -ldflags "$(LDFLAGS)" -o bin/bdrun-relay-darwin-amd64 ./cmd/bdrun-relay
-	GOOS=darwin GOARCH=arm64 go build -ldflags "$(LDFLAGS)" -o bin/bdrun-relay-darwin-arm64 ./cmd/bdrun-relay
 
 # Build specific platform combinations
 build-linux-amd64: proto
@@ -94,11 +69,6 @@ build-darwin-amd64: proto
 
 build-darwin-arm64: proto
 	GOOS=darwin GOARCH=arm64 go build -tags socket -ldflags "$(LDFLAGS)" -o bin/bdrun-socket-darwin-arm64 ./cmd/bdrun-socket
-
-# Build with embedded config (current platform only)
-socket-embedded: proto
-	go build -tags socket -ldflags "$(LDFLAGS) -X main.embeddedConfig=$$(cat configs/daemon-production.yaml | base64)" \
-		-o bin/bdrun-socket-embedded ./cmd/bdrun-socket
 
 # Run tests (native platform only)
 test:
@@ -151,14 +121,9 @@ help:
 	@echo "  build-all        - Build all binaries for all platforms"
 	@echo "  build            - Alias for socket"
 	@echo "  socket           - Build bdrun-socket for current platform"
-	@echo "  research         - Build bdrun-research for current platform"
-	@echo "  relay            - Build bdrun-relay for current platform"
-	@echo "  socket-embedded  - Build socket binary with embedded config"
 	@echo ""
 	@echo "Cross-Platform Builds:"
 	@echo "  build-socket-all    - Build bdrun-socket for all platforms"
-	@echo "  build-research-all  - Build bdrun-research for all platforms"
-	@echo "  build-relay-all     - Build bdrun-relay for all platforms"
 	@echo "  build-linux-amd64   - Build for Linux x86_64"
 	@echo "  build-linux-arm64   - Build for Linux ARM64"
 	@echo "  build-darwin-amd64  - Build for macOS Intel"
