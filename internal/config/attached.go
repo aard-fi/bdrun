@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 )
 
@@ -64,8 +65,9 @@ func ReadAttachedConfig(execPath string) (daemon, client, relay []byte, err erro
 	clientLen := binary.LittleEndian.Uint32(lengthsBuf[4:8])
 	daemonLen := binary.LittleEndian.Uint32(lengthsBuf[8:12])
 
-	// Sanity check lengths
-	totalLen := int64(daemonLen + clientLen + relayLen + 12 + magicLen)
+	// Sanity check lengths. Widen each field before summing so the uint32
+	// addition cannot wrap around and pass the file-size check.
+	totalLen := int64(daemonLen) + int64(clientLen) + int64(relayLen) + 12 + magicLen
 	if totalLen > fileSize {
 		return nil, nil, nil, fmt.Errorf("attached config lengths exceed file size")
 	}
@@ -105,7 +107,29 @@ func ReadAttachedConfig(execPath string) (daemon, client, relay []byte, err erro
 
 // AttachConfigToFile attaches configs to a binary file
 // Any of the config parameters can be nil to skip that config type
+func validateAttachedLength(name string, length int64) error {
+	if length < 0 || length > int64(math.MaxUint32) {
+		return fmt.Errorf("%s config too large: %d bytes (max %d)", name, length, uint64(math.MaxUint32))
+	}
+	return nil
+}
+
 func AttachConfigToFile(inputPath, outputPath string, daemonCfg, clientCfg, relayCfg []byte) error {
+	// Preserve the input file's permission bits on the output binary.
+	inputInfo, err := os.Stat(inputPath)
+	if err != nil {
+		return fmt.Errorf("failed to stat input file: %w", err)
+	}
+	if err := validateAttachedLength("daemon", int64(len(daemonCfg))); err != nil {
+		return err
+	}
+	if err := validateAttachedLength("client", int64(len(clientCfg))); err != nil {
+		return err
+	}
+	if err := validateAttachedLength("relay", int64(len(relayCfg))); err != nil {
+		return err
+	}
+
 	// Read original binary
 	originalData, err := os.ReadFile(inputPath)
 	if err != nil {
@@ -155,10 +179,14 @@ func AttachConfigToFile(inputPath, outputPath string, daemonCfg, clientCfg, rela
 	// Write magic marker
 	buf.WriteString(attachedConfigMagic)
 
-	// Write to output file
-	err = os.WriteFile(outputPath, buf.Bytes(), 0755)
-	if err != nil {
+	// Write to output file, preserving the input binary's permissions even if
+	// the output path already existed with different bits.
+	mode := inputInfo.Mode().Perm()
+	if err = os.WriteFile(outputPath, buf.Bytes(), mode); err != nil {
 		return fmt.Errorf("failed to write output file: %w", err)
+	}
+	if err = os.Chmod(outputPath, mode); err != nil {
+		return fmt.Errorf("failed to set output file permissions: %w", err)
 	}
 
 	return nil
@@ -183,13 +211,14 @@ func stripAttachedConfig(data []byte) ([]byte, error) {
 	clientLen := binary.LittleEndian.Uint32(lengthsBuf[4:8])
 	daemonLen := binary.LittleEndian.Uint32(lengthsBuf[8:12])
 
-	// Calculate where original binary ends
-	totalAttached := int(daemonLen + clientLen + relayLen + 12 + magicLen)
-	if totalAttached > dataLen {
+	// Calculate where original binary ends, widening before summing to avoid
+	// uint32 wrap-around.
+	totalAttached := int64(daemonLen) + int64(clientLen) + int64(relayLen) + 12 + magicLen
+	if totalAttached > int64(dataLen) {
 		return nil, fmt.Errorf("invalid attached config lengths")
 	}
 
-	return data[:dataLen-totalAttached], nil
+	return data[:dataLen-int(totalAttached)], nil
 }
 
 // HasAttachedConfig checks if the binary has an attached config

@@ -189,7 +189,7 @@
     =test-daemon-config-search.sh= and =test-multicall-e2e.sh= are cited
     but absent. Add them or update docs.
 
-  - [ ] *F22 (low) — Attached-config parsing edge cases and mode*
+  - [X] *F22 (low) — Attached-config parsing edge cases and mode*
     :PROPERTIES:
     :FILES: internal/config/attached.go
     :END:
