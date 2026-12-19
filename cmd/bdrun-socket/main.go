@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 
 	"github.com/spf13/pflag"
@@ -27,10 +26,11 @@ var (
 )
 
 func main() {
-	// Check if we're invoked as a multi-call binary (e.g., symlinked as "ls")
-	// If so, execute that command remotely without parsing arguments
+	// Check if we're invoked as a multi-call binary or a main binary
 	binaryName := filepath.Base(os.Args[0])
-	if !strings.HasPrefix(binaryName, "bdrun") {
+
+	// Anything else (including bdrun-ssh, ls, podman, etc.) uses multi-call mode
+	if !isMainBinaryName(binaryName) {
 		runMultiCall(binaryName)
 		return
 	}
@@ -58,6 +58,17 @@ func main() {
 		os.Exit(0)
 	} else {
 		runClient()
+	}
+}
+
+// isMainBinaryName reports whether binaryName should run in normal bdrun mode
+// (daemon/client subcommands) rather than multi-call mode.
+func isMainBinaryName(binaryName string) bool {
+	switch binaryName {
+	case "bdrun-socket", "bdrun-relay", "bdrun-research":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -127,13 +138,23 @@ func runMultiCall(commandName string) {
 	cmd := commandName
 	args := os.Args[1:] // All arguments go to the remote command
 
-	// Look for command-specific config file
-	configPath := findCommandConfig(commandName)
+	// Explicit environment config overrides command-specific configs.
+	// Otherwise prefer <command>.yaml, then the regular client config search.
+	explicitConfig := os.Getenv("BDRUN_CONFIG")
+	if explicitConfig == "" {
+		explicitConfig = os.Getenv("BDRUN_CLIENT_CONFIG") // Legacy support
+	}
+	configPath := ""
+	if explicitConfig == "" {
+		configPath = findCommandConfig(commandName)
+	}
 
 	var cfg *config.ClientConfig
 	var err error
 
-	if configPath != "" {
+	if explicitConfig != "" {
+		cfg, err = loadDefaultClientConfig()
+	} else if configPath != "" {
 		cfg, err = config.LoadClientConfig(configPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to load config %s: %v\n", configPath, err)
@@ -142,11 +163,11 @@ func runMultiCall(commandName string) {
 	} else {
 		// No command-specific config, try default client config
 		cfg, err = loadDefaultClientConfig()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to load client config: %v\n", err)
-			fmt.Fprintf(os.Stderr, "Hint: Create ~/.config/bdrun/%s.yaml or ~/.config/bdrun/client.yaml\n", commandName)
-			os.Exit(1)
-		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load client config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Hint: Create ~/.config/bdrun/%s.yaml or ~/.config/bdrun/client.yaml\n", commandName)
+		os.Exit(1)
 	}
 
 	// Override socket path from environment variable if set
@@ -191,63 +212,23 @@ func runClient() {
 
 // loadDefaultClientConfig loads the client config from default locations
 func loadDefaultClientConfig() (*config.ClientConfig, error) {
-	// Try environment variable first (BDRUN_CONFIG or legacy BDRUN_CLIENT_CONFIG)
+	// An explicitly requested config must load or fail loudly rather than
+	// silently falling back to defaults.
 	configPath := os.Getenv("BDRUN_CONFIG")
 	if configPath == "" {
 		configPath = os.Getenv("BDRUN_CLIENT_CONFIG") // Legacy support
 	}
-	if configPath == "" {
-		// Try common locations
-		homeDir, _ := os.UserHomeDir()
-		configHome := os.Getenv("XDG_CONFIG_HOME")
-		if configHome == "" && homeDir != "" {
-			configHome = filepath.Join(homeDir, ".config")
+	if configPath != "" {
+		cfg, err := config.LoadClientConfig(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load config %s: %w", configPath, err)
 		}
-
-		searchPaths := []string{
-			"./client.yaml",
-		}
-
-		if homeDir != "" {
-			searchPaths = append(searchPaths,
-				filepath.Join(homeDir, ".bdrun", "client.yaml"),
-			)
-		}
-
-		if configHome != "" {
-			searchPaths = append(searchPaths,
-				filepath.Join(configHome, "bdrun", "client.yaml"),
-			)
-		}
-
-		searchPaths = append(searchPaths, "/etc/bdrun/client.yaml")
-
-		for _, path := range searchPaths {
-			if _, err := os.Stat(path); err == nil {
-				configPath = path
-				break
-			}
-		}
+		return cfg, nil
 	}
 
-	cfg, err := config.LoadClientConfig(configPath)
-	if err != nil {
-		// If no config found, create default config
-		homeDir, _ := os.UserHomeDir()
-		defaultSocket := "~/.bdrun/bdrun.sock"
-		if homeDir != "" {
-			defaultSocket = filepath.Join(homeDir, ".bdrun", "bdrun.sock")
-		}
-
-		cfg = &config.ClientConfig{
-			Transport: config.TransportConfig{
-				Type:    "socket",
-				Address: defaultSocket,
-			},
-		}
-	}
-
-	return cfg, nil
+	// No explicit config: normal resolution tries attached config, then default
+	// locations, then the built-in embedded client config.
+	return config.LoadClientConfig("")
 }
 
 // findCommandConfig looks for a command-specific config file
@@ -356,18 +337,23 @@ Client Mode:
     (default locations: ./client.yaml, ~/.bdrun/client.yaml, ~/.config/bdrun/client.yaml, /etc/bdrun/client.yaml)
 
 Multi-Call Binary Mode:
-  When the binary is invoked with a name NOT starting with "bdrun" (e.g., via symlink),
-  it automatically executes that command remotely without parsing any arguments.
+  When the binary is invoked with a name OTHER THAN the main binaries
+  (bdrun-socket, bdrun-relay, bdrun-research), it enters multi-call mode.
 
-  Create symlinks to bdrun-socket for transparent command execution:
-    ln -s bdrun-socket podman
-    ln -s bdrun-socket ls
-    ./podman ps              # Executes "podman ps" on the host
-    ./ls -la                 # Executes "ls -la" on the host
+  This works for ANY name - including "bdrun-<something>" names:
+    ln -s bdrun-socket bdrun-ssh    # Uses bdrun-ssh.yaml config
+    ln -s bdrun-socket bdrun-prod   # Uses bdrun-prod.yaml config
+    ln -s bdrun-socket podman       # Uses podman.yaml config
+    ln -s bdrun-socket ls           # Uses ls.yaml config
+
+  Examples:
+    ./bdrun-ssh ls -la       # Looks for ~/.bdrun/bdrun-ssh.yaml
+    ./podman ps              # Looks for ~/.bdrun/podman.yaml
+    ./ls -la                 # Looks for ~/.bdrun/ls.yaml
 
   Command-specific configs (optional):
-    Create ~/.config/bdrun/<command>.yaml or ~/.bdrun/<command>.yaml
-    to use different socket/settings for specific commands.
+    Create ~/.config/bdrun/<name>.yaml or ~/.bdrun/<name>.yaml
+    Falls back to default client.yaml if command-specific config not found.
 
 Attach Config Mode:
   Attach configuration files directly to the binary for distribution.
@@ -400,8 +386,10 @@ Examples:
   %s cleanup
 
   # Multi-call binary mode
+  ln -s bdrun-socket bdrun-ssh
   ln -s bdrun-socket podman
-  ./podman ps              # Transparently proxies to host
+  ./bdrun-ssh ls -la       # Uses bdrun-ssh.yaml config
+  ./podman ps              # Uses podman.yaml or falls back to client.yaml
 
   # Attach configs to binary
   %s attach-config --daemon daemon.yaml --client client.yaml -o bdrun-custom
