@@ -1,0 +1,246 @@
+#+TITLE: BDRun Review Findings
+#+AUTHOR: bwachter
+#+STARTUP: overview
+
+* Meta
+  :PROPERTIES:
+  :CREATED: [2026-12-19 Sat 13:12]
+  :REVIEWED-COMMIT: 46d378d
+  :END:
+
+  Review of =~/git/aard/bdrun= at =46d378d=. Work through checkboxes in
+  order; keep the tree building and tested after each item.
+
+* Bugs
+
+  - [X] *F1 (high) — Disconnected clients leave host processes running*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go
+    :END:
+    =cleanupSession= has a no-op loop and no session/execution ownership.
+    Track executions per session, cancel/terminate them when the session
+    ends, and clean up map entries reliably.
+
+  - [ ] *F2 (high) — Output truncation race on exit*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/daemon/executor.go internal/daemon/pty.go
+    :END:
+    =streamOutput= sends =EXIT_CODE= as soon as =ExitCh= fires, without
+    waiting for stdout/stderr readers and EOF markers. =Executor.Wait= also
+    calls =cmd.Wait()= concurrently with pipe readers, violating the
+    =StdoutPipe=/=StderrPipe= contract. Drain readers first, send EOFs, then
+    exit code.
+
+  - [ ] *F3 (high) — Killing commands only kills the direct child*
+    :PROPERTIES:
+    :FILES: internal/daemon/executor.go internal/daemon/pty.go
+    :END:
+    =Executor.Kill= and =PTYExecutor.Kill= do not use process groups.
+    Start commands with =Setpgid= and terminate the whole group so shell
+    grandchildren cannot survive timeout, shutdown, or client disconnect.
+
+  - [ ] *F4 (high) — =allowed_env_vars= is not an environment boundary*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/daemon/validator.go
+    :END:
+    Commands inherit the daemon's entire environment via =os.Environ()=;
+    the allowlist only validates the request map. Build the child
+    environment from the allowlist (or explicitly filter inherited vars)
+    and make the client's forwarded vars compatible with the documented
+    behavior.
+
+  - [ ] *F5 (high) — =handlePTYResize= nil dereference crashes daemon*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/client/client.go
+    :END:
+    =resize.Size= can be nil and is dereferenced without a check. Also the
+    client never sends =PTY_RESIZE= (no =SIGWINCH= handling), so terminal
+    resizing is dead in the CLI. Add validation and wire up resize events.
+
+  - [ ] *F6 (high) — Socket transport ignores context and length limits*
+    :PROPERTIES:
+    :FILES: internal/transport/socket/socket.go
+    :END:
+    Send/Receive/Dial/Accept ignore context and deadlines; =Receive=
+    allocates an unchecked 4-byte length (up to 4 GB); =Send= writes header
+    and payload in separate unlocked calls. Add deadlines/context handling,
+    a maximum message size, and serialize writes.
+
+  - [ ] *F7 (high) — Listener setup can delete files or hijack a live socket*
+    :PROPERTIES:
+    :FILES: internal/transport/socket/socket.go
+    :END:
+    =CreateListener= unconditionally removes the configured path before
+    listening, and chmods after bind. Avoid removing a live socket (probe
+    or use a lock), refuse non-socket paths, and set permissions safely.
+
+  - [ ] *F8 (high) — Client hook lifecycle leaks and stale tracking*
+    :PROPERTIES:
+    :FILES: internal/client/client.go internal/client/hookpid.go
+    :END:
+    NewClient runs hooks before dialing and leaks them if setup fails;
+    later hook failures discard earlier cleanup entries; timeout leaves
+    unwaitable children; cleanupTrackedHook trusts a PID from disk and may
+    kill a reused PID/process group. Clean up started hooks on every error
+    path, wait on timeout, and verify PID identity/start time.
+
+  - [ ] *F9 (medium) — Stale socket files skip hook startup and break dial*
+    :PROPERTIES:
+    :FILES: internal/client/client.go
+    :END:
+    A leftover socket path makes a =creates_socket= hook skip, then the
+    client dials a dead socket. Add a liveness check before skipping and
+    remove/recreate stale sockets.
+
+  - [ ] *F10 (medium) — Stdin goroutine leak / stale sends on sequential commands*
+    :PROPERTIES:
+    :FILES: internal/client/client.go
+    :END:
+    =forwardStdin= blocks in =os.Stdin.Read= which context cancellation
+    cannot interrupt; ExecuteCommand waits 100 ms then returns, leaving a
+    goroutine that can later send STDIN_DATA for an old exec ID. Make the
+    read cancellable (or use a shared reader/goroutine per client) and
+    avoid stale sends.
+
+  - [ ] *F11 (medium) — Session IDs collide*
+    :PROPERTIES:
+    :FILES: internal/client/client.go internal/daemon/daemon.go
+    :END:
+    Hardcoded =ConnectionId: "client-001"= is still a TODO. Generate a
+    unique connection ID per client/session and make daemon session cleanup
+    safe against duplicate or empty IDs.
+
+  - [ ] *F12 (medium) — Client-supplied =working_dir= is trusted unchecked*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/client/client.go
+    :END:
+    =CommandRequest.WorkingDir= overrides the configured default with no
+    validation, and the client never sends it. Decide policy (validate or
+    disallow per-request cwd) and add a supported client option if wanted.
+
+  - [ ] *F13 (medium) — Hook-triggered daemon shutdown exits as fatal error*
+    :PROPERTIES:
+    :FILES: cmd/bdrun-socket/main.go internal/daemon/daemon.go
+    :END:
+    When a monitored post-start hook exits, =Shutdown= cancels the context,
+    =Run= returns =context.Canceled=, and main logs a fatal error. Treat
+    context cancellation as a clean shutdown and return nil (or sentinel)
+    appropriately.
+
+  - [ ] *F14 (medium) — =make socket-embedded= is broken*
+    :PROPERTIES:
+    :FILES: Makefile
+    :END:
+    References nonexistent =main.embeddedConfig= and
+    =configs/daemon-production.yaml=; =make relay= and =make research= also
+    target missing commands. Either implement the targets or remove/fail
+    clearly.
+
+* Missing / unfinished
+
+  - [ ] *F15 (high) — =execution.timeout= is never enforced*
+    :PROPERTIES:
+    :FILES: internal/daemon/executor.go internal/daemon/daemon.go
+    :END:
+    Parsed and tested but unused. Enforce the configured timeout on
+    commands (and decide client-side behavior) with a clear error/exit.
+
+  - [ ] *F16 (medium) — PTY config fields are unused*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/daemon/pty.go
+    :END:
+    =execution.pty.enabled=, =pty.term=, =default_rows=, and =default_cols=
+    are ignored. Honor them when deciding PTY allocation and defaults.
+
+  - [ ] *F17 (medium) — Client =--config= flag missing despite docs*
+    :PROPERTIES:
+    :FILES: cmd/bdrun-socket/main.go
+    :END:
+    SSH docs show =bdrun-socket --config foo.yaml cmd=; client mode treats
+    =--config= as the remote command. Implement the flag or fix docs/help.
+
+  - [ ] *F18 (medium) — TCP transport advertised but not implemented*
+    :PROPERTIES:
+    :FILES: internal/transport/socket/socket.go configs/*.yaml
+    :END:
+    Configs use =address: 127.0.0.1:PORT= and =options.network: tcp=, but
+    the socket factory always uses Unix sockets. Implement TCP support or
+    remove/fix the affected examples.
+
+  - [ ] *F19 (medium) — Logging config level/format/client ignored*
+    :PROPERTIES:
+    :FILES: cmd/bdrun-socket/main.go
+    :END:
+    =setupLogging= only handles daemon file output; =level= and =format=
+    are TODO, and client/multi-call use of logging config is absent.
+
+  - [ ] *F20 (low) — TLS/auth/callback/relay/research not implemented*
+    :PROPERTIES:
+    :FILES: internal/config configs docs
+    :END:
+    Config structs and docs advertise these surfaces, but only the socket
+    transport/command proxy exists. Keep clearly marked as future work or
+    trim misleading config/docs.
+
+  - [ ] *F21 (low) — Docs reference missing test scripts*
+    :PROPERTIES:
+    :FILES: docs/config-file-locations.md docs/multi-call-binary.md
+    :END:
+    =test-daemon-config-search.sh= and =test-multicall-e2e.sh= are cited
+    but absent. Add them or update docs.
+
+  - [ ] *F22 (low) — Attached-config parsing edge cases and mode*
+    :PROPERTIES:
+    :FILES: internal/config/attached.go
+    :END:
+    uint32 length sums can overflow before widening; output file is always
+    0755 rather than preserving input mode. Fix overflow checks and
+    permissions.
+
+* Smaller items
+
+  - [ ] *F23 (low) — Daemon connection receive uses daemon context and logs EOF noisily*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go
+    :END:
+    =trans.Receive(d.ctx)= instead of session context; normal client EOF
+    is logged as an error. Use session context and treat EOF as normal
+    disconnect.
+
+  - [ ] *F24 (low) — Daemon =Shutdown= does not close active connections*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go
+    :END:
+    Accepted transports are never tracked/closed; blocked receives can
+    outlive shutdown in embedded use. Track sessions/connections and close
+    them during shutdown.
+
+  - [ ] *F25 (low) — Client and daemon message frame ordering / sequence metadata*
+    :PROPERTIES:
+    :FILES: internal/client/client.go internal/daemon/daemon.go
+    :END:
+    Sequence numbers are sent but unused/never validated; stream messages
+    leave Sequence zero. Either use sequence numbers for ordering or stop
+    pretending they matter.
+
+  - [ ] *F26 (low) — Error handling around PTY startup leaks child process*
+    :PROPERTIES:
+    :FILES: internal/daemon/pty.go internal/daemon/executor.go
+    :END:
+    If =pty.Setsize= fails after =pty.Start=, child is not killed/waited;
+    pipe setup failures leak file descriptors. Add cleanup paths.
+
+  - [ ] *F27 (low) — Daemon validator/env documentation mismatch*
+    :PROPERTIES:
+    :FILES: configs/daemon-example.yaml docs
+    :END:
+    Example claims only listed variables are forwarded; implementation
+    inherits daemon env. Update docs once F4 is settled.
+
+  - [ ] *F28 (low) — Misc cleanup*
+    :PROPERTIES:
+    :FILES: internal/daemon/daemon.go internal/daemon/hooks.go
+    :END:
+    Dead =sendMessage= helper, unused =getAllTrackedHooks= edge cases,
+    duplicate/obsolete comments, and =hooks.Shutdown= TODO wait/force-kill
+    behavior warrant a small cleanup pass.

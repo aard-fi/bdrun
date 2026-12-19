@@ -124,6 +124,7 @@ type CommandExecution struct {
 	UsesPTY  bool
 	PTY      *PTYExecutor
 	Regular  *Executor
+	owner    *Session
 	ctx      context.Context
 	cancel   context.CancelFunc
 	StdoutCh chan []byte

@@ -274,20 +274,31 @@ func (d *Daemon) sessionSender(session *Session) {
 func (d *Daemon) cleanupSession(session *Session) {
 	if session.ConnectionID != "" {
 		d.sessionMu.Lock()
-		delete(d.sessions, session.ConnectionID)
+		// Only remove the map entry if it still points to this session;
+		// another connection may have reused the same client-supplied ID.
+		if d.sessions[session.ConnectionID] == session {
+			delete(d.sessions, session.ConnectionID)
+		}
 		d.sessionMu.Unlock()
 		log.Printf("Session cleaned up: %s", session.ConnectionID)
 	}
 
-	// Kill executions for this session
+	// Remove and terminate executions owned by this session.
+	var owned []*CommandExecution
 	d.execMu.Lock()
 	for execID, exec := range d.executions {
-		// Note: We'd need to track which session owns which execution
-		// For now, just clean up
-		_ = execID
-		_ = exec
+		if exec.owner == session {
+			delete(d.executions, execID)
+			owned = append(owned, exec)
+		}
 	}
 	d.execMu.Unlock()
+
+	for _, exec := range owned {
+		if err := exec.Kill(); err != nil {
+			log.Printf("Failed to kill execution %s for session %s: %v", exec.ExecID, session.ConnectionID, err)
+		}
+	}
 }
 
 // handleMessage processes a protocol message
@@ -347,11 +358,12 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 		}
 	}
 
-	// Create execution
-	exec, err := NewCommandExecution(d.ctx, execID, req.Command, req.Args, env, workingDir, req.AllocatePty, ptySize)
+	// Create execution owned by this session so disconnects can terminate it.
+	exec, err := NewCommandExecution(session.ctx, execID, req.Command, req.Args, env, workingDir, req.AllocatePty, ptySize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create execution: %w", err)
 	}
+	exec.owner = session
 
 	// Store execution
 	d.execMu.Lock()
