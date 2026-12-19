@@ -152,7 +152,7 @@
     =execution.pty.enabled=, =pty.term=, =default_rows=, and =default_cols=
     are ignored. Honor them when deciding PTY allocation and defaults.
 
-  - [ ] *F17 (medium) — Client =--config= flag missing despite docs*
+  - [X] *F17 (medium) — Client =--config= flag missing despite docs*
     :PROPERTIES:
     :FILES: cmd/bdrun-socket/main.go
     :END:

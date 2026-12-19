@@ -180,23 +180,62 @@ func runMultiCall(commandName string) {
 	os.Exit(exitCode)
 }
 
+// parseClientArgs splits optional leading client flags from the remote command.
+// Only flags before the command name are parsed; everything after the command
+// is passed through untouched.
+func parseClientArgs(args []string) (configPath, cmd string, cmdArgs []string, err error) {
+	i := 0
+	for i < len(args) {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			i++
+			goto done
+		case arg == "--config" || arg == "-c":
+			if i+1 >= len(args) {
+				return "", "", nil, fmt.Errorf("%s requires a path", arg)
+			}
+			configPath = args[i+1]
+			i += 2
+		case len(arg) > len("--config=") && arg[:len("--config=")] == "--config=":
+			configPath = arg[len("--config="):]
+			i++
+		default:
+			goto done
+		}
+	}
+done:
+	if i >= len(args) {
+		return "", "", nil, fmt.Errorf("missing command")
+	}
+	return configPath, args[i], args[i+1:], nil
+}
+
 func runClient() {
-	// Client mode: proxy the command to the daemon
-	// Command to execute is all arguments (no flag parsing in client mode)
-	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "Usage: %s <command> [args...]\n", os.Args[0])
+	// Client mode: proxy the command to the daemon.
+	configPath, cmd, args, err := parseClientArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Usage: %s [--config <path>] <command> [args...]\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "   or: %s daemon [--config <path>]\n", os.Args[0])
+		if err.Error() != "missing command" {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		}
 		os.Exit(1)
 	}
 
-	cmd := os.Args[1]
-	args := os.Args[2:]
-
-	// Load client configuration (searches default paths)
-	cfg, err := loadDefaultClientConfig()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to load client config: %v\n", err)
-		os.Exit(1)
+	var cfg *config.ClientConfig
+	if configPath != "" {
+		cfg, err = config.LoadClientConfig(configPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to load config %s: %v\n", configPath, err)
+			os.Exit(1)
+		}
+	} else {
+		cfg, err = loadDefaultClientConfig()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to load client config: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	// Override socket path from environment variable if set
@@ -313,7 +352,7 @@ Usage:
   %s daemon [--config <path>]            Run as daemon
   %s cleanup                             Clean up socket-creating hooks
   %s attach-config [options]             Attach config to binary
-  %s <command> [args...]                 Execute command via daemon
+  %s [--config <path>] <command> [args...] Execute command via daemon
   %s version                             Show version information
   %s help                                Show this help message
 
@@ -328,6 +367,9 @@ Daemon Mode:
 Client Mode:
   When invoked with a command name, bdrun-socket acts as a transparent proxy,
   sending the command to the daemon for execution and relaying stdin/stdout/stderr.
+
+  Options (before the command):
+    -c, --config <path>    Path to client configuration file
 
   Configuration:
     Set BDRUN_SOCKET environment variable to specify socket path

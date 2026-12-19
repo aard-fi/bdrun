@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +44,82 @@ func TestLoadDefaultClientConfigExtensionlessExplicitConfig(t *testing.T) {
 	}
 	if cfg.Transport.Address != "/tmp/explicit.sock" {
 		t.Errorf("Unexpected address: %s", cfg.Transport.Address)
+	}
+}
+
+func TestParseClientArgs(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		configPath string
+		cmd        string
+		cmdArgs    []string
+		wantErr    bool
+	}{
+		{
+			name:    "command only",
+			args:    []string{"echo", "hello"},
+			cmd:     "echo",
+			cmdArgs: []string{"hello"},
+		},
+		{
+			name:       "config short",
+			args:       []string{"-c", "/tmp/client.yaml", "echo", "hi"},
+			configPath: "/tmp/client.yaml",
+			cmd:        "echo",
+			cmdArgs:    []string{"hi"},
+		},
+		{
+			name:       "config long equals",
+			args:       []string{"--config=/tmp/client.yaml", "git", "status"},
+			configPath: "/tmp/client.yaml",
+			cmd:        "git",
+			cmdArgs:    []string{"status"},
+		},
+		{
+			name:    "flags after command are command args",
+			args:    []string{"git", "--config", "x"},
+			cmd:     "git",
+			cmdArgs: []string{"--config", "x"},
+		},
+		{
+			name:    "double dash terminates flags",
+			args:    []string{"--", "--config", "x"},
+			cmd:     "--config",
+			cmdArgs: []string{"x"},
+		},
+		{
+			name:    "missing command",
+			args:    []string{"--config", "/tmp/client.yaml"},
+			wantErr: true,
+		},
+		{
+			name:    "missing config value",
+			args:    []string{"--config"},
+			wantErr: true,
+		},
+		{
+			name:    "no args",
+			args:    nil,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, cmd, args, err := parseClientArgs(tc.args)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got config=%q cmd=%q args=%v", cfg, cmd, args)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if cfg != tc.configPath || cmd != tc.cmd || strings.Join(args, "\x00") != strings.Join(tc.cmdArgs, "\x00") {
+				t.Fatalf("got config=%q cmd=%q args=%v, want config=%q cmd=%q args=%v", cfg, cmd, args, tc.configPath, tc.cmd, tc.cmdArgs)
+			}
+		})
 	}
 }
