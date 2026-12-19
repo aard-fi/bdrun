@@ -144,7 +144,7 @@ func (d *Daemon) Run() error {
 	for {
 		select {
 		case <-d.ctx.Done():
-			return d.ctx.Err()
+			return nil
 		default:
 		}
 
@@ -152,7 +152,7 @@ func (d *Daemon) Run() error {
 		trans, err := d.listener.Accept(d.ctx)
 		if err != nil {
 			if d.ctx.Err() != nil {
-				return d.ctx.Err()
+				return nil
 			}
 			log.Printf("Failed to accept connection: %v", err)
 			continue

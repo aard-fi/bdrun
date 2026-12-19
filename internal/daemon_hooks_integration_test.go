@@ -216,10 +216,12 @@ func TestIntegration_HookShutdown(t *testing.T) {
 		done <- d.Run()
 	}()
 
-	// Daemon should shut down when the hook exits
+	// Daemon should shut down cleanly when the hook exits
 	select {
-	case <-done:
-		// Expected - daemon shut down when hook exited
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Expected clean shutdown when hook exited, got: %v", err)
+		}
 	case <-time.After(1 * time.Second):
 		t.Error("Daemon did not shut down when monitored hook exited")
 	}

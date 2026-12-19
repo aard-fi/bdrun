@@ -118,7 +118,7 @@
     validation, and the client never sends it. Decide policy (validate or
     disallow per-request cwd) and add a supported client option if wanted.
 
-  - [ ] *F13 (medium) — Hook-triggered daemon shutdown exits as fatal error*
+  - [X] *F13 (medium) — Hook-triggered daemon shutdown exits as fatal error*
     :PROPERTIES:
     :FILES: cmd/bdrun-socket/main.go internal/daemon/daemon.go
     :END:
