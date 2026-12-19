@@ -79,7 +79,7 @@ hooks:
         # Listen on TCP port 12345, allow address reuse, fork for each connection
         - "TCP-LISTEN:12345,reuseaddr,fork"
         # Connect to the Unix socket
-        - "UNIX-CONNECT:/Users/bwachter/.bdrun/bdrun.sock"
+        - "UNIX-CONNECT:/Users/username/.bdrun/bdrun.sock"
       description: "Expose Unix socket on TCP port 12345"
       env:
         # Bind to all interfaces (default is localhost only)

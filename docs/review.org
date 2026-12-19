@@ -8,7 +8,7 @@
   :REVIEWED-COMMIT: 46d378d
   :END:
 
-  Review of =~/git/aard/bdrun= at =46d378d=. Work through checkboxes in
+  Review of bdrun at =46d378d=. Work through checkboxes in
   order; keep the tree building and tested after each item.
 
 * Bugs
