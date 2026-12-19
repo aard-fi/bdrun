@@ -102,7 +102,7 @@
     read cancellable (or use a shared reader/goroutine per client) and
     avoid stale sends.
 
-  - [ ] *F11 (medium) — Session IDs collide*
+  - [X] *F11 (medium) — Session IDs collide*
     :PROPERTIES:
     :FILES: internal/client/client.go internal/daemon/daemon.go
     :END:

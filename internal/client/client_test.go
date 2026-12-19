@@ -334,11 +334,11 @@ func TestForwardStdinDoesNotLeakReaderOrSendStaleExecID(t *testing.T) {
 
 	trans := &recordingTransport{sent: make(chan *protocol.Message, 8)}
 	c := &Client{
-		ctx:          context.Background(),
-		transport:    trans,
-		stdinReader:  pr,
-		stdinEvents:  make(chan stdinRead),
-		stdinStop:    make(chan struct{}),
+		ctx:         context.Background(),
+		transport:   trans,
+		stdinReader: pr,
+		stdinEvents: make(chan stdinRead),
+		stdinStop:   make(chan struct{}),
 	}
 
 	ctx1, cancel1 := context.WithCancel(c.ctx)
@@ -387,5 +387,29 @@ func TestForwardStdinDoesNotLeakReaderOrSendStaleExecID(t *testing.T) {
 	case msg := <-trans.sent:
 		t.Fatalf("unexpected stale stdin message after cancellation: %v", msg.Type)
 	default:
+	}
+}
+
+func TestClientConnectionIDsAreUnique(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 100; i++ {
+		id := generateConnectionID()
+		if id == "" {
+			t.Fatal("empty connection ID")
+		}
+		if seen[id] {
+			t.Fatalf("duplicate connection ID %q", id)
+		}
+		seen[id] = true
+	}
+
+	c1 := &Client{}
+	c2 := &Client{}
+	id1 := c1.connID()
+	if id1 == "" || c1.connID() != id1 {
+		t.Fatal("client connection ID is empty or not stable")
+	}
+	if id2 := c2.connID(); id2 == "" || id2 == id1 {
+		t.Fatalf("client connection IDs not unique: %q %q", id1, id2)
 	}
 }

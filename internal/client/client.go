@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +39,7 @@ type Client struct {
 	mu           sync.Mutex
 	sendMu       sync.Mutex
 	sequence     uint64
+	connectionID string
 	cleanupHooks []string // Socket paths to cleanup on exit
 
 	stdinReader io.Reader
@@ -89,6 +92,7 @@ func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
 		ctx:          clientCtx,
 		cancel:       cancel,
 		sequence:     0,
+		connectionID: generateConnectionID(),
 		cleanupHooks: cleanupHooks,
 		stdinReader:  os.Stdin,
 		stdinEvents:  make(chan stdinRead),
@@ -137,7 +141,7 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 
 	// Create message
 	msg := &protocol.Message{
-		ConnectionId: "client-001", // TODO: Generate unique ID
+		ConnectionId: c.connID(),
 		Sequence:     c.nextSequence(),
 		Type:         protocol.MessageType_COMMAND_REQUEST,
 		Payload:      reqData,
@@ -221,7 +225,7 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 						continue
 					}
 					msg := &protocol.Message{
-						ConnectionId: "client-001",
+						ConnectionId: c.connID(),
 						Sequence:     c.nextSequence(),
 						Type:         protocol.MessageType_PTY_RESIZE,
 						Payload:      payload,
@@ -315,7 +319,7 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 				}
 				payload, _ := proto.Marshal(stdinData)
 				msg := &protocol.Message{
-					ConnectionId: "client-001",
+					ConnectionId: c.connID(),
 					Sequence:     c.nextSequence(),
 					Type:         protocol.MessageType_STDIN_DATA,
 					Payload:      payload,
@@ -337,7 +341,7 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 					}
 					payload, _ := proto.Marshal(stdinData)
 					msg := &protocol.Message{
-						ConnectionId: "client-001",
+						ConnectionId: c.connID(),
 						Sequence:     c.nextSequence(),
 						Type:         protocol.MessageType_STDIN_DATA,
 						Payload:      payload,
@@ -438,6 +442,23 @@ func (c *Client) nextSequence() uint64 {
 	defer c.mu.Unlock()
 	c.sequence++
 	return c.sequence
+}
+
+func generateConnectionID() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("client-%d-%d", os.Getpid(), time.Now().UnixNano())
+	}
+	return "client-" + hex.EncodeToString(buf)
+}
+
+func (c *Client) connID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.connectionID == "" {
+		c.connectionID = generateConnectionID()
+	}
+	return c.connectionID
 }
 
 // Close closes the client connection

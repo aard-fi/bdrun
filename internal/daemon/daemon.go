@@ -213,13 +213,10 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 			continue
 		}
 
-		// Set session connection ID from first message
+		// Register session using the client-supplied ID from the first message,
+		// falling back to a server-generated ID when it is empty or already in use.
 		if session.ConnectionID == "" {
-			session.ConnectionID = msg.ConnectionId
-			d.sessionMu.Lock()
-			d.sessions[session.ConnectionID] = session
-			d.sessionMu.Unlock()
-			log.Printf("Session registered: %s", session.ConnectionID)
+			d.registerSession(session, msg.ConnectionId)
 		}
 
 		// Handle message
@@ -227,7 +224,7 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		if err != nil {
 			log.Printf("Failed to handle message: %v", err)
 			// Send error response
-			errorMsg := d.createErrorMessage(msg.ConnectionId, err.Error())
+			errorMsg := d.createErrorMessage(session.ConnectionID, err.Error())
 			select {
 			case session.SendCh <- errorMsg:
 			case <-session.ctx.Done():
@@ -267,6 +264,25 @@ func (d *Daemon) sessionSender(session *Session) {
 		case <-session.ctx.Done():
 			return
 		}
+	}
+}
+
+// registerSession registers a session under the requested connection ID. Empty
+// or duplicate IDs are replaced with a unique server-generated ID so concurrent
+// clients cannot overwrite each other's session entries.
+func (d *Daemon) registerSession(session *Session, requestedID string) {
+	d.sessionMu.Lock()
+	id := requestedID
+	for id == "" || d.sessions[id] != nil {
+		id = "client-" + generateExecID()
+	}
+	session.ConnectionID = id
+	d.sessions[id] = session
+	d.sessionMu.Unlock()
+	if requestedID != "" && requestedID != id {
+		log.Printf("Session registered: %s (requested %s was in use)", id, requestedID)
+	} else {
+		log.Printf("Session registered: %s", id)
 	}
 }
 
@@ -381,7 +397,7 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 		return nil, err
 	}
 	respMsg := &protocol.Message{
-		ConnectionId: msg.ConnectionId,
+		ConnectionId: session.ConnectionID,
 		Sequence:     msg.Sequence + 1,
 		Type:         protocol.MessageType_COMMAND_RESPONSE,
 		Payload:      respData,
