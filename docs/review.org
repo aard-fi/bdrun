@@ -31,7 +31,7 @@
     =StdoutPipe=/=StderrPipe= contract. Drain readers first, send EOFs, then
     exit code.
 
-  - [ ] *F3 (high) — Killing commands only kills the direct child*
+  - [X] *F3 (high) — Killing commands only kills the direct child*
     :PROPERTIES:
     :FILES: internal/daemon/executor.go internal/daemon/pty.go
     :END:

@@ -2,6 +2,10 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -70,4 +74,44 @@ func TestCleanupSessionKillsOwnedExecutions(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("owned process %d was not terminated", processPID)
+}
+
+func TestKillTerminatesGrandchildren(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child.pid")
+	script := `sleep 60 & echo $! > "$1"; wait`
+
+	exec, err := NewCommandExecution(context.Background(), "pgid-test", "sh", []string{"-c", script, "sh", pidFile}, nil, "", false, nil)
+	if err != nil {
+		t.Fatalf("NewCommandExecution failed: %v", err)
+	}
+	defer exec.Kill()
+
+	var childPID int
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(pidFile)
+		if err == nil && strings.TrimSpace(string(data)) != "" {
+			childPID, err = strconv.Atoi(strings.TrimSpace(string(data)))
+			if err == nil {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if childPID == 0 {
+		t.Fatalf("grandchild PID file was not written")
+	}
+
+	if err := exec.Kill(); err != nil {
+		t.Fatalf("Kill failed: %v", err)
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(childPID, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("grandchild process %d survived Kill", childPID)
 }

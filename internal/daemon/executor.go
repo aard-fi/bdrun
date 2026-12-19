@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 )
 
 // Executor handles command execution (non-PTY mode)
@@ -29,6 +30,10 @@ func NewExecutor(ctx context.Context, cmd string, args []string, env []string, w
 	if workingDir != "" {
 		execCmd.Dir = workingDir
 	}
+	// Put the command in its own process group so cancellation and Kill can
+	// terminate grandchildren as well as the direct child.
+	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	execCmd.Cancel = func() error { return killProcessGroup(execCmd) }
 
 	// Set up pipes ourselves rather than using StdoutPipe/StderrPipe so that
 	// cmd.Wait can run concurrently with the stream readers without closing
@@ -123,12 +128,26 @@ func (e *Executor) Wait() (int, error) {
 	return 0, nil
 }
 
+// killProcessGroup terminates the command's process group (or the process
+// itself if the group cannot be signalled).
+func killProcessGroup(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	pid := cmd.Process.Pid
+	if err := syscall.Kill(-pid, syscall.SIGKILL); err == nil || err == syscall.ESRCH {
+		return nil
+	}
+	return cmd.Process.Kill()
+}
+
 // Kill forcefully terminates the command
 func (e *Executor) Kill() error {
-	e.cancel()
-	if e.cmd.Process != nil {
-		return e.cmd.Process.Kill()
+	if err := killProcessGroup(e.cmd); err != nil {
+		e.cancel()
+		return err
 	}
+	e.cancel()
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/creack/pty"
 )
@@ -36,6 +37,10 @@ func NewPTYExecutor(ctx context.Context, cmd string, args []string, env []string
 	if workingDir != "" {
 		execCmd.Dir = workingDir
 	}
+	// Put the command in its own process group so cancellation and Kill can
+	// terminate grandchildren as well as the direct child.
+	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	execCmd.Cancel = func() error { return killProcessGroup(execCmd) }
 
 	// Start with PTY
 	ptmx, err := pty.Start(execCmd)
@@ -116,10 +121,11 @@ func (pe *PTYExecutor) Close() error {
 
 // Kill forcefully terminates the command
 func (pe *PTYExecutor) Kill() error {
-	pe.cancel()
-	if pe.cmd.Process != nil {
-		return pe.cmd.Process.Kill()
+	if err := killProcessGroup(pe.cmd); err != nil {
+		pe.cancel()
+		return err
 	}
+	pe.cancel()
 	return nil
 }
 
