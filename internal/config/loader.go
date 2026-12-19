@@ -10,6 +10,15 @@ import (
 	"github.com/spf13/viper"
 )
 
+// setConfigFileWithType sets the config file path and explicitly marks
+// the type as YAML when the path has no recognizable extension (e.g. /dev/stdin).
+func setConfigFileWithType(v *viper.Viper, path string) {
+	v.SetConfigFile(path)
+	if filepath.Ext(path) == "" {
+		v.SetConfigType("yaml")
+	}
+}
+
 // expandPath expands environment variables and ~ in a path string
 func expandPath(path string) string {
 	if path == "" {
@@ -132,7 +141,7 @@ func LoadDaemonConfig(path string) (*DaemonConfig, error) {
 
 	// If explicit path provided, use it
 	if path != "" {
-		v.SetConfigFile(path)
+		setConfigFileWithType(v, path)
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("failed to read config: %w", err)
 		}
@@ -230,7 +239,7 @@ func LoadClientConfig(path string) (*ClientConfig, error) {
 
 	// If explicit path provided, use it
 	if path != "" {
-		v.SetConfigFile(path)
+		setConfigFileWithType(v, path)
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("failed to read config: %w", err)
 		}
@@ -328,7 +337,7 @@ func LoadRelayConfig(path string) (*RelayConfig, error) {
 
 	// If explicit path provided, use it
 	if path != "" {
-		v.SetConfigFile(path)
+		setConfigFileWithType(v, path)
 		if err := v.ReadInConfig(); err != nil {
 			return nil, fmt.Errorf("failed to read config: %w", err)
 		}

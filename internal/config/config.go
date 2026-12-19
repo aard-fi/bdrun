@@ -234,4 +234,8 @@ type HookCommand struct {
 	// If false (default), leave process running for other clients to use
 	// Only relevant when creates_socket is true
 	CleanupOnExit bool `yaml:"cleanup_on_exit" mapstructure:"cleanup_on_exit"`
+
+	// How long to wait for the socket to appear (default: 10s)
+	// Only relevant when creates_socket is true
+	SocketTimeout time.Duration `yaml:"socket_timeout" mapstructure:"socket_timeout"`
 }

@@ -607,3 +607,37 @@ hooks:
 		t.Errorf("Config not loaded from default location, got address: %s", cfg.Transport.Address)
 	}
 }
+
+func TestLoadClientConfig_ExtensionlessAndSocketTimeout(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "client-config")
+
+	configContent := `
+transport:
+  type: socket
+  address: /tmp/test-timeout.sock
+
+hooks:
+  pre_start:
+    - command: socat
+      args: ["UNIX-LISTEN:/tmp/test-timeout.sock", "TCP-CONNECT:127.0.0.1:12345"]
+      creates_socket: true
+      socket_timeout: 60s
+`
+
+	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
+		t.Fatalf("Failed to write config file: %v", err)
+	}
+
+	cfg, err := LoadClientConfig(configPath)
+	if err != nil {
+		t.Fatalf("Failed to load config: %v", err)
+	}
+
+	if len(cfg.Hooks.PreStart) != 1 {
+		t.Fatalf("Expected 1 pre-start hook, got %d", len(cfg.Hooks.PreStart))
+	}
+	if cfg.Hooks.PreStart[0].SocketTimeout != 60*time.Second {
+		t.Errorf("Expected socket_timeout 60s, got %v", cfg.Hooks.PreStart[0].SocketTimeout)
+	}
+}
