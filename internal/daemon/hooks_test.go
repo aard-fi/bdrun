@@ -4,6 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -140,8 +143,13 @@ func TestHookManager_Shutdown(t *testing.T) {
 	// Wait for process to start and write PID
 	time.Sleep(100 * time.Millisecond)
 
-	if _, err := os.Stat(pidFile); os.IsNotExist(err) {
+	pidData, err := os.ReadFile(pidFile)
+	if err != nil {
 		t.Fatal("Hook process did not start properly")
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidData)))
+	if err != nil {
+		t.Fatalf("invalid hook pid: %v", err)
 	}
 
 	// Record that we have running processes
@@ -153,11 +161,17 @@ func TestHookManager_Shutdown(t *testing.T) {
 		t.Fatal("No hook processes tracked")
 	}
 
-	// Shutdown should terminate the process
+	// Shutdown should terminate and reap the process.
 	hm.Shutdown()
 
-	// The test passes if we successfully called Shutdown without hanging
-	// The actual process termination is verified by the goroutine cleanup
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("hook process %d still running after Shutdown", pid)
 }
 
 func TestHookManager_Environment(t *testing.T) {

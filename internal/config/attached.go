@@ -15,11 +15,11 @@ const magicLen = 16
 // AttachedConfigFormat defines the structure appended to binaries:
 // [original binary]
 // [daemon config yaml]
-// [4-byte length of daemon config (little-endian)]
 // [client config yaml]
-// [4-byte length of client config (little-endian)]
 // [relay config yaml]
-// [4-byte length of relay config (little-endian)]
+// [4-byte relay length (little-endian)]
+// [4-byte client length (little-endian)]
+// [4-byte daemon length (little-endian)]
 // [magic marker: "BDRUN_CONFIG_V1\n"]
 
 // ReadAttachedConfig reads config attached to the binary
@@ -96,7 +96,7 @@ func ReadAttachedConfig(execPath string) (daemon, client, relay []byte, err erro
 	// Read relay config
 	if relayLen > 0 {
 		relay = make([]byte, relayLen)
-		_, err = f.ReadAt(relay, configStart+int64(daemonLen+clientLen))
+		_, err = f.ReadAt(relay, configStart+int64(daemonLen)+int64(clientLen))
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -105,8 +105,6 @@ func ReadAttachedConfig(execPath string) (daemon, client, relay []byte, err erro
 	return daemon, client, relay, nil
 }
 
-// AttachConfigToFile attaches configs to a binary file
-// Any of the config parameters can be nil to skip that config type
 func validateAttachedLength(name string, length int64) error {
 	if length < 0 || length > int64(math.MaxUint32) {
 		return fmt.Errorf("%s config too large: %d bytes (max %d)", name, length, uint64(math.MaxUint32))
@@ -114,6 +112,8 @@ func validateAttachedLength(name string, length int64) error {
 	return nil
 }
 
+// AttachConfigToFile attaches configs to a binary file.
+// Any of the config parameters can be nil to skip that config type.
 func AttachConfigToFile(inputPath, outputPath string, daemonCfg, clientCfg, relayCfg []byte) error {
 	// Preserve the input file's permission bits on the output binary.
 	inputInfo, err := os.Stat(inputPath)

@@ -237,7 +237,7 @@
     Example claims only listed variables are forwarded; implementation
     inherits daemon env. Update docs once F4 is settled.
 
-  - [ ] *F28 (low) — Misc cleanup*
+  - [X] *F28 (low) — Misc cleanup*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go internal/daemon/hooks.go
     :END:

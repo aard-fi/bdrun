@@ -90,11 +90,29 @@ func trackSocketHook(socketPath string, pid int, description string) error {
 }
 
 type trackedHook struct {
+	Hash        string
 	PID         int
 	PGID        int
 	Started     string
 	SocketPath  string
 	Description string
+}
+
+func parseTrackedHookInfo(infoData string, hook *trackedHook) {
+	for _, line := range strings.Split(infoData, "\n") {
+		switch {
+		case strings.HasPrefix(line, "socket="):
+			hook.SocketPath = strings.TrimPrefix(line, "socket=")
+		case strings.HasPrefix(line, "description="):
+			hook.Description = strings.TrimPrefix(line, "description=")
+		case strings.HasPrefix(line, "started="):
+			hook.Started = strings.TrimPrefix(line, "started=")
+		case strings.HasPrefix(line, "pgid="):
+			if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "pgid=")); err == nil {
+				hook.PGID = pgid
+			}
+		}
+	}
 }
 
 func readTrackedHookInfo(socketPath string) (*trackedHook, error) {
@@ -119,22 +137,9 @@ func readTrackedHookInfo(socketPath string) (*trackedHook, error) {
 		return nil, fmt.Errorf("invalid PID in tracking file: %w", err)
 	}
 
-	hook := &trackedHook{PID: pid, SocketPath: socketPath}
+	hook := &trackedHook{Hash: hash, PID: pid, SocketPath: socketPath}
 	if infoData, err := os.ReadFile(filepath.Join(dir, hash+".info")); err == nil {
-		for _, line := range strings.Split(string(infoData), "\n") {
-			switch {
-			case strings.HasPrefix(line, "socket="):
-				hook.SocketPath = strings.TrimPrefix(line, "socket=")
-			case strings.HasPrefix(line, "description="):
-				hook.Description = strings.TrimPrefix(line, "description=")
-			case strings.HasPrefix(line, "started="):
-				hook.Started = strings.TrimPrefix(line, "started=")
-			case strings.HasPrefix(line, "pgid="):
-				if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "pgid=")); err == nil {
-					hook.PGID = pgid
-				}
-			}
-		}
+		parseTrackedHookInfo(string(infoData), hook)
 	}
 	return hook, nil
 }
@@ -148,14 +153,20 @@ func getTrackedHookPID(socketPath string) (int, bool, error) {
 	return hook.PID, true, nil
 }
 
-func removeTrackingFiles(socketPath string) {
+func removeTrackingFilesForHash(hash string) {
+	if hash == "" {
+		return
+	}
 	dir, err := getPIDTrackingDir()
 	if err != nil {
 		return
 	}
-	hash := socketHash(socketPath)
 	os.Remove(filepath.Join(dir, hash+".pid"))
 	os.Remove(filepath.Join(dir, hash+".info"))
+}
+
+func removeTrackingFiles(socketPath string) {
+	removeTrackingFilesForHash(socketHash(socketPath))
 }
 
 // terminateTrackedProcess sends SIGTERM to the tracked process group, then
@@ -192,9 +203,15 @@ func cleanupTrackedHook(socketPath string) error {
 	if hook == nil {
 		return nil
 	}
+	return cleanupTrackedHookEntry(hook, socketPath)
+}
 
+func cleanupTrackedHookEntry(hook *trackedHook, socketPath string) error {
 	removeFiles := func() {
-		removeTrackingFiles(socketPath)
+		removeTrackingFilesForHash(hook.Hash)
+		if socketPath != "" && socketHash(socketPath) != hook.Hash {
+			removeTrackingFiles(socketPath)
+		}
 		if hook.SocketPath != "" && hook.SocketPath != socketPath {
 			removeTrackingFiles(hook.SocketPath)
 		}
@@ -215,8 +232,10 @@ func cleanupTrackedHook(socketPath string) error {
 
 	// Remove socket file only after we either terminated the verified hook or
 	// found that the recorded PID was already gone.
-	if socketPath != "" {
-		os.Remove(socketPath)
+	for _, path := range []string{socketPath, hook.SocketPath} {
+		if path != "" {
+			os.Remove(path)
+		}
 	}
 	return nil
 }
@@ -237,7 +256,6 @@ func getAllTrackedHooks() ([]trackedHook, error) {
 	}
 
 	var hooks []trackedHook
-	seen := make(map[string]bool)
 
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".pid") {
@@ -245,41 +263,23 @@ func getAllTrackedHooks() ([]trackedHook, error) {
 		}
 
 		hash := strings.TrimSuffix(entry.Name(), ".pid")
-		if seen[hash] {
-			continue
-		}
-		seen[hash] = true
 
-		// Read PID
 		pidData, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
 			continue
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(string(pidData)))
 		if err != nil {
+			slog.Warn("Removing malformed hook PID tracking file", "hash", hash, "error", err)
+			removeTrackingFilesForHash(hash)
 			continue
 		}
 
-		// Read info
-		infoData, err := os.ReadFile(filepath.Join(dir, hash+".info"))
-		if err != nil {
-			continue
-		}
-
-		hook := trackedHook{PID: pid}
-		for _, line := range strings.Split(string(infoData), "\n") {
-			switch {
-			case strings.HasPrefix(line, "socket="):
-				hook.SocketPath = strings.TrimPrefix(line, "socket=")
-			case strings.HasPrefix(line, "description="):
-				hook.Description = strings.TrimPrefix(line, "description=")
-			case strings.HasPrefix(line, "started="):
-				hook.Started = strings.TrimPrefix(line, "started=")
-			case strings.HasPrefix(line, "pgid="):
-				if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "pgid=")); err == nil {
-					hook.PGID = pgid
-				}
-			}
+		// Info is optional; a hook with a missing info file can still have
+		// its PID file removed, but its process identity cannot be verified.
+		hook := trackedHook{Hash: hash, PID: pid}
+		if infoData, err := os.ReadFile(filepath.Join(dir, hash+".info")); err == nil {
+			parseTrackedHookInfo(string(infoData), &hook)
 		}
 
 		hooks = append(hooks, hook)
@@ -295,9 +295,14 @@ func CleanupAllTrackedHooks() error {
 		return err
 	}
 
-	for _, hook := range hooks {
-		if err := cleanupTrackedHook(hook.SocketPath); err != nil {
-			slog.Warn("Failed to cleanup hook", "socket", hook.SocketPath, "error", err)
+	for i := range hooks {
+		hook := &hooks[i]
+		if err := cleanupTrackedHookEntry(hook, ""); err != nil {
+			slug := hook.SocketPath
+			if slug == "" {
+				slug = hook.Hash
+			}
+			slog.Warn("Failed to cleanup hook", "hook", slug, "error", err)
 		}
 	}
 

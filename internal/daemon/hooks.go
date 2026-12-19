@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/aard-fi/bdrun/internal/config"
 )
@@ -26,6 +27,7 @@ type hookProcess struct {
 	cmd         *exec.Cmd
 	description string
 	monitored   bool // If true, trigger shutdown on exit
+	done        chan struct{}
 }
 
 // NewHookManager creates a new hook manager
@@ -144,6 +146,7 @@ func (hm *HookManager) runAsyncHook(hook config.HookCommand, monitored bool) err
 		cmd:         cmd,
 		description: desc,
 		monitored:   monitored,
+		done:        make(chan struct{}),
 	}
 
 	hm.mu.Lock()
@@ -159,6 +162,7 @@ func (hm *HookManager) runAsyncHook(hook config.HookCommand, monitored bool) err
 
 // monitorProcess monitors a hook process and triggers shutdown if it exits
 func (hm *HookManager) monitorProcess(hp *hookProcess) {
+	defer close(hp.done)
 	err := hp.cmd.Wait()
 
 	if err != nil {
@@ -183,12 +187,45 @@ func (hm *HookManager) ShutdownSignal() <-chan struct{} {
 	return hm.shutdownC
 }
 
-// Shutdown kills all running hook processes
+// signalHookProcess sends sig to the hook's process group, falling back to the
+// direct process if the group cannot be signalled.
+func signalHookProcess(hp *hookProcess, sig syscall.Signal, action string) {
+	if hp.cmd.Process == nil {
+		return
+	}
+	pid := hp.cmd.Process.Pid
+	if pgid, err := syscall.Getpgid(pid); err == nil {
+		if err := syscall.Kill(-pgid, sig); err == nil {
+			slog.Info(action+" hook process group", "pgid", pgid, "hook", hp.description, "signal", sig)
+			return
+		}
+	}
+	if err := syscall.Kill(pid, sig); err == nil || err == syscall.ESRCH {
+		slog.Info(action+" hook process", "pid", pid, "hook", hp.description, "signal", sig)
+	}
+}
+
+func waitForHookProcesses(processes []*hookProcess, timeout time.Duration) bool {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, hp := range processes {
+		select {
+		case <-hp.done:
+		case <-timer.C:
+			return false
+		}
+	}
+	return true
+}
+
+// Shutdown terminates all running hook processes, escalating from SIGTERM to
+// SIGKILL and waiting for each process to be reaped.
 func (hm *HookManager) Shutdown() {
 	hm.cancel() // Cancel context to stop any running commands
 
 	hm.mu.Lock()
 	processes := hm.processes
+	hm.processes = nil
 	hm.mu.Unlock()
 
 	if len(processes) == 0 {
@@ -198,22 +235,20 @@ func (hm *HookManager) Shutdown() {
 	slog.Info("Shutting down hook processes", "count", len(processes))
 
 	for _, hp := range processes {
-		if hp.cmd.Process != nil {
-			// Kill the entire process group
-			pgid, err := syscall.Getpgid(hp.cmd.Process.Pid)
-			if err == nil {
-				// Send SIGTERM to the process group
-				slog.Info("Terminating hook process group", "pgid", pgid, "hook", hp.description)
-				syscall.Kill(-pgid, syscall.SIGTERM)
-			} else {
-				// Fallback: just kill the process
-				slog.Info("Terminating hook process", "pid", hp.cmd.Process.Pid, "hook", hp.description)
-				hp.cmd.Process.Kill()
-			}
-		}
+		signalHookProcess(hp, syscall.SIGTERM, "Terminating")
+	}
+	if waitForHookProcesses(processes, 2*time.Second) {
+		return
 	}
 
-	// Wait a bit for graceful shutdown, then force kill
-	// TODO: Make this configurable
-	// For now, we let the OS clean up when the daemon exits
+	for _, hp := range processes {
+		select {
+		case <-hp.done:
+		default:
+			signalHookProcess(hp, syscall.SIGKILL, "Force killing")
+		}
+	}
+	if !waitForHookProcesses(processes, 2*time.Second) {
+		slog.Warn("Hook processes did not exit after SIGKILL")
+	}
 }

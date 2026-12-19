@@ -27,7 +27,6 @@ type Session struct {
 	SendCh       chan *protocol.Message
 	ctx          context.Context
 	cancel       context.CancelFunc
-	mu           sync.Mutex
 	sendSequence uint64
 	recvSequence uint64
 }
@@ -733,15 +732,6 @@ func (d *Daemon) createErrorMessage(connectionID string, errMsg string) *protoco
 		Type:         protocol.MessageType_ERROR,
 		Payload:      payload,
 	}
-}
-
-// sendMessage sends a protocol message
-func (d *Daemon) sendMessage(trans transport.Transport, msg *protocol.Message) error {
-	data, err := proto.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("failed to marshal message: %w", err)
-	}
-	return trans.Send(d.ctx, data)
 }
 
 // Shutdown gracefully shuts down the daemon
