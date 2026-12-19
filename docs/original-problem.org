@@ -1,0 +1,9 @@
+Problem: From a podman container I can't create new containers on the new host.
+
+Solution: Have a daemon running on the host that opens a socket we expose to the container. We pass command names and arguments through the socket to the host, and receive the actual podman responses back. On container side this should behave just like the actual binary (i.e., proper stdio).
+
+On host side we need some configuration file that allows limiting commands, as well as their arguments (support regexp matching, yaml config file). we also want to check socket permissions on startup, warn if insecure, and allow override via config.
+
+With that architecture we can go further than just the above problem, though - this pretty much gives us the ideal backdoor command execution tool. To make it useful for that purpose as well we want a static binary, with the option of embedding the config during compile time. go is probably a good candidate for that. We also want the transport not tied to sockets - we'd want to be able to tunnel that via pretty much everything. proxies, websocket, over DNS, ...; for that part we also need call back functionality, for host side daemons deployed in secured systems, so they can try to find connectivity somehow, and we then can connect back via some middleman.
+
+We also need to make sure that it ends up behaving like a proper terminal - so we need to be able to fake being a terminal on the daemon side, and transfer everything like escape sequences as well. The protocol should be efficient/small, though. maybe some field compression? originally was thinking json for the overall protocol, but that's not necessarily  a good fit with the potential binary content

@@ -1,0 +1,169 @@
+# Client config that deploys bdrun-socket to a remote host via SSH
+# Uses socat for socket forwarding (compatible with older SSH versions)
+#
+# This approach works with any SSH version and is more flexible
+# For OpenSSH 6.7+, see client-ssh-forward-example.yaml for native forwarding
+
+transport:
+  type: socket
+  address: ~/.bdrun/remote-host.sock
+
+security:
+  tls:
+    enabled: false
+  auth:
+    type: none
+
+callback:
+  enabled: false
+
+logging:
+  level: info
+  format: text
+  output: stderr
+
+hooks:
+  pre_start:
+    # Deploy and start remote daemon with socat forwarding
+    - command: bash
+      args:
+        - "-c"
+        - |
+          set -e
+
+          # Configuration
+          REMOTE_HOST="user@remote.example.com"
+          REMOTE_PATH=".local/bin/bdrun-socket"
+          REMOTE_PATH_ABS="~/${REMOTE_PATH}"  # For SSH commands
+          REMOTE_SOCKET="/tmp/bdrun-daemon.sock"
+          LOCAL_SOCKET="$HOME/.bdrun/remote-host.sock"
+          LOCAL_BINARY="${BDRUN_EXECUTABLE:-$0}"
+          TUNNEL_PORT=19876  # Random high port for TCP tunnel
+
+          echo "Deploying bdrun-socket to $REMOTE_HOST..."
+
+          # Create remote directories (avoid /tmp for binaries - often noexec)
+          ssh "$REMOTE_HOST" "mkdir -p ~/.local/bin ~/.bdrun/logs"
+
+          # Copy binary to remote host
+          scp -q "$LOCAL_BINARY" "$REMOTE_HOST:$REMOTE_PATH"
+
+          # Start daemon on remote host
+          echo "Starting remote daemon..."
+          ssh "$REMOTE_HOST" "nohup $REMOTE_PATH_ABS daemon --config /dev/stdin > ~/.bdrun/logs/daemon.log 2>&1 &" <<'DAEMON_CONFIG'
+          transport:
+            type: socket
+            address: /tmp/bdrun-daemon.sock
+
+          execution:
+            allowed_commands:
+              - command: ".*"
+                regex: true
+                allowed_args: [".*"]
+                allow_pty: true
+            working_dir: ~
+
+          security:
+            socket_permissions:
+              required_mode: 0600
+              warn_only: true
+
+          logging:
+            level: info
+            format: text
+            output: ~/.bdrun/logs/daemon.log
+          DAEMON_CONFIG
+
+          # Wait for remote socket to be created
+          echo "Waiting for remote daemon to start..."
+          for i in {1..30}; do
+            if ssh "$REMOTE_HOST" "test -S $REMOTE_SOCKET"; then
+              echo "Remote daemon started successfully"
+              break
+            fi
+            sleep 0.5
+            if [ $i -eq 30 ]; then
+              echo "ERROR: Remote daemon failed to start"
+              exit 1
+            fi
+          done
+
+          # Start remote socat to bridge socket to TCP
+          echo "Starting remote socat bridge..."
+          ssh -f "$REMOTE_HOST" \
+            "socat TCP-LISTEN:$TUNNEL_PORT,reuseaddr,fork UNIX-CONNECT:$REMOTE_SOCKET &"
+
+          # Give remote socat a moment to start
+          sleep 1
+
+          # Create SSH tunnel for TCP port
+          # Forward local port to remote port
+          echo "Creating SSH tunnel on port $TUNNEL_PORT..."
+          ssh -f -N -L "$TUNNEL_PORT:localhost:$TUNNEL_PORT" "$REMOTE_HOST"
+
+          # Give SSH tunnel a moment to establish
+          sleep 1
+
+          # Start local socat to bridge TCP to local socket
+          echo "Forwarding to local socket $LOCAL_SOCKET..."
+          socat UNIX-LISTEN:"$LOCAL_SOCKET",fork TCP:localhost:$TUNNEL_PORT &
+
+          echo "SSH tunnel established via socat"
+          echo "  Remote: $REMOTE_SOCKET"
+          echo "  Tunnel: localhost:$TUNNEL_PORT"
+          echo "  Local:  $LOCAL_SOCKET"
+
+      description: "Deploy to remote with socat forwarding"
+      creates_socket: true
+      cleanup_on_exit: false  # Leave tunnel running for other clients
+
+  post_start: []
+
+# How this works (using socat for maximum compatibility):
+#
+# 1. Copy binary to remote host via SCP
+#
+# 2. Start daemon on remote host:
+#    Remote: bdrun-socket daemon (listening on Unix socket)
+#
+# 3. Create a bridge chain:
+#    [Local Unix Socket] <-> [Local socat] <-> [Local TCP port]
+#         ^                                           |
+#         |                                      [SSH tunnel]
+#         |                                           |
+#    [Client connects here]              [Remote TCP port] <-> [Remote socat] <-> [Remote Unix Socket]
+#                                                                                         ^
+#                                                                                         |
+#                                                                                   [Daemon listens here]
+#
+# 4. Data flows:
+#    Client -> Local socket -> Local socat -> Local TCP -> SSH tunnel ->
+#    Remote TCP -> Remote socat -> Remote socket -> Daemon
+#
+# Advantages of socat approach:
+# - Works with any SSH version
+# - More flexible (can add encryption, rate limiting, etc.)
+# - Can log/debug traffic at any stage
+# - Portable across systems
+#
+# Disadvantages:
+# - Requires socat on both sides
+# - More complex setup
+# - Two extra processes (vs native SSH socket forwarding)
+
+# Customization:
+# - Change REMOTE_HOST to your SSH target
+# - Adjust TUNNEL_PORT if 19876 conflicts
+# - Modify daemon config as needed
+# - Add SSH options: -i for keys, -p for port, -o for options
+
+# Requirements:
+# - SSH key-based authentication
+# - socat installed on both local and remote systems
+# - Remote host allows TCP connections on chosen port (from localhost)
+
+# Cleanup:
+# Run: bdrun-socket cleanup
+# This kills local socat and SSH tunnel
+# To also kill remote processes:
+#   ssh user@remote.example.com "pkill -f 'bdrun-socket daemon'; pkill -f 'socat.*19876'"

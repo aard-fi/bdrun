@@ -1,0 +1,125 @@
+# Client config that deploys bdrun-socket to a remote host via SSH
+# Copies binary, starts remote daemon, and forwards socket back
+#
+# This uses OpenSSH's native Unix socket forwarding (OpenSSH 6.7+)
+# For older SSH versions, see client-ssh-socat-example.yaml
+
+transport:
+  type: socket
+  address: ~/.bdrun/remote-host.sock
+
+security:
+  tls:
+    enabled: false
+  auth:
+    type: none
+
+callback:
+  enabled: false
+
+logging:
+  level: info
+  format: text
+  output: stderr
+
+hooks:
+  pre_start:
+    # Deploy and start remote daemon with socket forwarding
+    - command: bash
+      args:
+        - "-c"
+        - |
+          set -e
+
+          # Configuration
+          REMOTE_HOST="user@remote.example.com"
+          REMOTE_PATH=".local/bin/bdrun-socket"
+          REMOTE_PATH_ABS="~/${REMOTE_PATH}"  # For SSH commands
+          REMOTE_SOCKET="/tmp/bdrun-daemon.sock"
+          LOCAL_SOCKET="$HOME/.bdrun/remote-host.sock"
+          LOCAL_BINARY="${BDRUN_EXECUTABLE:-$(readlink -f "$0" || realpath "$0")}"
+
+          echo "Deploying bdrun-socket to $REMOTE_HOST..."
+
+          # Create remote directories (avoid /tmp for binaries - often noexec)
+          ssh "$REMOTE_HOST" "mkdir -p ~/.local/bin ~/.bdrun/logs"
+
+          # Copy binary to remote host
+          scp -q "$LOCAL_BINARY" "$REMOTE_HOST:$REMOTE_PATH"
+
+          # Start daemon on remote host (in background via nohup)
+          ssh "$REMOTE_HOST" "nohup $REMOTE_PATH_ABS daemon --config /dev/stdin > ~/.bdrun/logs/daemon.log 2>&1 &" <<'DAEMON_CONFIG'
+          transport:
+            type: socket
+            address: /tmp/bdrun-daemon.sock
+
+          execution:
+            allowed_commands:
+              - command: ".*"
+                regex: true
+                allowed_args: [".*"]
+                allow_pty: true
+
+          security:
+            socket_permissions:
+              required_mode: 0600
+              warn_only: true
+
+          logging:
+            level: info
+            format: text
+            output: ~/.bdrun/logs/daemon.log
+          DAEMON_CONFIG
+
+          # Wait for remote socket to be created
+          echo "Waiting for remote daemon to start..."
+          for i in {1..30}; do
+            if ssh "$REMOTE_HOST" "test -S $REMOTE_SOCKET"; then
+              echo "Remote daemon started successfully"
+              break
+            fi
+            sleep 0.5
+          done
+
+          # Forward remote socket to local socket using SSH
+          # -L for socket forwarding, -N to not execute remote command, -f to background
+          echo "Forwarding $REMOTE_SOCKET to $LOCAL_SOCKET..."
+          ssh -N -f -L "$LOCAL_SOCKET:$REMOTE_SOCKET" "$REMOTE_HOST"
+
+          echo "SSH tunnel established. Local socket: $LOCAL_SOCKET"
+
+          # The SSH process stays running in the background
+      description: "Deploy to remote and forward socket"
+      creates_socket: true
+      cleanup_on_exit: false  # Leave tunnel running for other clients
+
+  post_start: []
+
+# How this works:
+#
+# 1. Pre-start hook runs a bash script that:
+#    a) Copies the current binary to the remote host via SCP
+#    b) Starts the daemon on the remote host via SSH with inline config
+#    c) Waits for the remote socket to be created
+#    d) Creates SSH tunnel forwarding remote socket to local socket
+#
+# 2. The SSH tunnel runs in the background (-f flag)
+#
+# 3. Client connects to local socket, which tunnels to remote daemon
+#
+# 4. Remote daemon executes commands on the remote host
+#
+# 5. cleanup_on_exit: false means the tunnel stays up for other clients
+#
+# To clean up: bdrun-socket cleanup (kills SSH tunnel and optionally remote daemon)
+
+# Customization:
+# - Set REMOTE_HOST to your SSH host
+# - Adjust REMOTE_PATH if you want binary elsewhere
+# - Modify DAEMON_CONFIG to match your security requirements
+# - Add SSH options like -i for key files, -p for port
+
+# Requirements:
+# - SSH key-based authentication (no password prompts)
+# - OpenSSH 6.7+ for Unix socket forwarding (-L with socket paths)
+# - Remote host must allow socket forwarding (no restrictions in sshd_config)

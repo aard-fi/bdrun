@@ -2,6 +2,7 @@
 - [[#introduction][Introduction]]
 - [[#building][Building]]
 - [[#configuration][Configuration]]
+- [[#documentation][Documentation]]
 
 * Introduction
 
@@ -27,34 +28,43 @@ The research variant adds transports other than sockets as well as connection pr
 
 * Building
 
-This needs go and make to build. Use =make build= to build for the current OS and architecture, or =make build-all= to build for all supported architectures. Binaries will be named =bdrun-socket-<os>-arch>=.
+This needs Go and make to build. Use =make build= (or =make socket=) to build for the current OS and architecture, or =make build-all= to build all supported platforms. Cross-platform binaries are written to =bin/bdrun-socket-<os>-<arch>=. Builds are static (=CGO_ENABLED=0=).
 
 Alternatively binaries are also available from this repositories release page.
 
 * Configuration
 
-Some sample configuration files are in the =configs= directory - consult them for configuration options.
+Some sample configuration files are in the =configs= directory - consult them for configuration options. More detailed notes live in =docs/= (see [[#documentation][Documentation]]).
 
 In daemon mode, the following locations are searched for a configuration file:
 
 1. explicit config path specified with the =--config= flag
-2. =daemon.yaml= in the current directory
-3. =~/.bdrun/daemon.yaml=
-4. =$XDG_CONFIG_HOME/bdrun/daemon.yaml= with fallback to =~/.config/bdrun/daemon.yaml=
-5. =/etc/bdrun/daemon.yaml=
-6. built-in embedded config
+2. config attached to the binary (see =bdrun-socket attach-config --help=)
+3. =daemon.yaml= in the current directory
+4. =~/.bdrun/daemon.yaml=
+5. =$XDG_CONFIG_HOME/bdrun/daemon.yaml= with fallback to =~/.config/bdrun/daemon.yaml=
+6. =/etc/bdrun/daemon.yaml=
+7. built-in embedded config
 
 In client mode, the following locations are checked:
 
-1. check the =BDRUN_CLIENT_CONFIG= variable for a path
-2. =client.yaml= in the current directory
-3. =~/.bdrun/client.yaml=
-4. =$XDG_CONFIG_HOME/bdrun/client.yaml= with fallback to =~/.config/bdrun/client.yaml=
-5. =/etc/bdrun/client.yaml=
-6. built-in defaults:
-  - UNIX socket transport
-  - socket path =~/.bdrun/bdrun.sock=
+1. =BDRUN_CONFIG= (or legacy =BDRUN_CLIENT_CONFIG=) environment variable with an explicit path; a bad path is an error
+2. config attached to the binary
+3. =client.yaml= in the current directory
+4. =~/.bdrun/client.yaml=
+5. =$XDG_CONFIG_HOME/bdrun/client.yaml= with fallback to =~/.config/bdrun/client.yaml=
+6. =/etc/bdrun/client.yaml=
+7. built-in embedded client config
 
-The client is a multi-call binary, i.e., you can do =ln -s bdrun-socket podman=, and then call it as =podman=. In that case it'll search for =podman.yaml= instead of =client.yaml=.
+The client is a multi-call binary. The exact names =bdrun-socket=, =bdrun-relay=, and =bdrun-research= run in normal mode; any other name (for example =ln -s bdrun-socket podman=) runs that command remotely. Multi-call mode looks for =<command>.yaml= in the usual client config directories before falling back to the regular client config.
 
-For all variants the socket location can be specified via the =BDRUN_SOCKET= variable, which will override all other definitions.
+For all variants the socket location can be specified via the =BDRUN_SOCKET= variable, which overrides all other definitions.
+
+* Documentation
+
+- [[file:docs/building.md][Building and cross-compilation]]
+- [[file:docs/config-file-locations.md][Configuration file locations]]
+- [[file:docs/client-hooks.md][Client-side hooks]]
+- [[file:docs/multi-call-binary.md][Multi-call binary mode]]
+- [[file:docs/ssh-deployment-guide.md][SSH deployment guide]]
+- [[file:docs/original-problem.org][Original problem statement]]

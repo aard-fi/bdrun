@@ -1,0 +1,233 @@
+# SSH deployment with automatic cross-platform binary detection
+# This config detects remote OS/arch and uses the correct binary
+# Supports: macOS ↔ Linux, arm64 ↔ amd64
+
+transport:
+  type: socket
+  address: ~/.bdrun/remote.sock
+
+security:
+  tls:
+    enabled: false
+  auth:
+    type: none
+
+logging:
+  level: info
+  format: text
+  output: stderr
+
+hooks:
+  pre_start:
+    - command: sh
+      args:
+        - "-c"
+        - |
+          set -e
+
+          # Configuration
+          REMOTE_HOST="${BDRUN_REMOTE_HOST:-user@remote.example.com}"
+          REMOTE_PORT=19876
+          REMOTE_PATH=".local/bin/bdrun-socket"
+          REMOTE_PATH_ABS="~/${REMOTE_PATH}"
+          LOCAL_SOCKET="$HOME/.bdrun/remote.sock"
+
+          echo "=== Cross-Platform Remote Deployment ==="
+          echo "Remote host: $REMOTE_HOST"
+          echo ""
+
+          # Detect remote OS and architecture
+          echo "Detecting remote platform..."
+          REMOTE_OS=$(ssh "$REMOTE_HOST" 'uname -s | tr "[:upper:]" "[:lower:]"')
+          REMOTE_ARCH=$(ssh "$REMOTE_HOST" 'uname -m')
+
+          # Normalize architecture names
+          case "$REMOTE_ARCH" in
+            x86_64) REMOTE_ARCH="amd64" ;;
+            aarch64|arm64) REMOTE_ARCH="arm64" ;;
+            armv7l) REMOTE_ARCH="arm" ;;
+            i386|i686) REMOTE_ARCH="386" ;;
+          esac
+
+          # Normalize OS names
+          case "$REMOTE_OS" in
+            darwin) REMOTE_OS="darwin" ;;
+            linux) REMOTE_OS="linux" ;;
+            *) echo "WARNING: Unknown remote OS: $REMOTE_OS" ;;
+          esac
+
+          echo "  Remote: $REMOTE_OS/$REMOTE_ARCH"
+
+          # Get local platform
+          LOCAL_OS=$(uname -s | tr "[:upper:]" "[:lower:]")
+          LOCAL_ARCH=$(uname -m)
+          case "$LOCAL_ARCH" in
+            x86_64) LOCAL_ARCH="amd64" ;;
+            aarch64|arm64) LOCAL_ARCH="arm64" ;;
+            armv7l) LOCAL_ARCH="arm" ;;
+            i386|i686) LOCAL_ARCH="386" ;;
+          esac
+          case "$LOCAL_OS" in
+            darwin) LOCAL_OS="darwin" ;;
+            linux) LOCAL_OS="linux" ;;
+          esac
+
+          echo "  Local:  $LOCAL_OS/$LOCAL_ARCH"
+          echo ""
+
+          # Find the correct binary
+          if [ "$LOCAL_OS" = "$REMOTE_OS" ] && [ "$LOCAL_ARCH" = "$REMOTE_ARCH" ]; then
+            # Same platform, use current binary
+            LOCAL_BINARY="${BDRUN_EXECUTABLE}"
+            echo "Same platform - using current binary"
+          else
+            # Different platform, need to find the right binary
+            echo "Cross-platform deployment detected!"
+            BINARY_NAME="bdrun-socket-${REMOTE_OS}-${REMOTE_ARCH}"
+
+            # Search for the binary in multiple locations
+            BINARY_FOUND=""
+            for search_dir in \
+              "$(dirname "$BDRUN_EXECUTABLE")" \
+              "$(dirname "$BDRUN_EXECUTABLE")/../bin" \
+              "$(dirname "$BDRUN_EXECUTABLE")/bin" \
+              "./bin" \
+              "."; do
+
+              if [ -f "$search_dir/$BINARY_NAME" ]; then
+                BINARY_FOUND="$search_dir/$BINARY_NAME"
+                break
+              fi
+            done
+
+            if [ -z "$BINARY_FOUND" ] || [ ! -f "$BINARY_FOUND" ]; then
+              echo ""
+              echo "ERROR: Cannot find binary for $REMOTE_OS/$REMOTE_ARCH"
+              echo "Expected: $BINARY_NAME"
+              echo ""
+              echo "Build it with:"
+              echo "  GOOS=$REMOTE_OS GOARCH=$REMOTE_ARCH go build -o bin/$BINARY_NAME ./cmd/bdrun-socket"
+              echo "Or:"
+              echo "  make build-all  # Builds for all platforms"
+              echo ""
+              exit 1
+            fi
+
+            LOCAL_BINARY="$BINARY_FOUND"
+            echo "Using: $LOCAL_BINARY"
+          fi
+          echo ""
+
+          # Create remote directories
+          echo "Creating remote directories..."
+          ssh "$REMOTE_HOST" "mkdir -p ~/.local/bin ~/.bdrun/logs"
+
+          # Copy binary
+          echo "Copying binary to remote..."
+          scp -O -q "$LOCAL_BINARY" "$REMOTE_HOST:$REMOTE_PATH"
+
+          # Make executable (in case permissions were lost)
+          ssh "$REMOTE_HOST" "chmod +x $REMOTE_PATH_ABS"
+
+          # Check if daemon already running
+          if ssh "$REMOTE_HOST" "pgrep -f '$REMOTE_PATH_ABS daemon' > /dev/null" 2>/dev/null; then
+            echo "Remote daemon already running"
+          else
+            # Start daemon
+            echo "Starting remote daemon..."
+            ssh "$REMOTE_HOST" "nohup $REMOTE_PATH_ABS daemon --config /dev/stdin > ~/.bdrun/logs/daemon.log 2>&1 &" <<'DAEMON_CONFIG'
+          transport:
+            type: socket
+            address: 127.0.0.1:${REMOTE_PORT}
+            options:
+              network: tcp
+
+          execution:
+            allowed_commands:
+              - command: ".*"
+                regex: true
+                allowed_args: [".*"]
+                allow_pty: true
+            working_dir: ~
+
+          security:
+            socket_permissions:
+              required_mode: 0600
+              warn_only: true
+
+          logging:
+            level: info
+            format: text
+            output: ~/.bdrun/logs/daemon.log
+          DAEMON_CONFIG
+
+            # Wait for daemon
+            echo "Waiting for daemon to start..."
+            for i in $(seq 1 30); do
+              if ssh "$REMOTE_HOST" "command -v nc >/dev/null && nc -z localhost $REMOTE_PORT" 2>/dev/null; then
+                echo "Daemon ready!"
+                break
+              fi
+              sleep 0.5
+              if [ "$i" -eq 30 ]; then
+                echo "ERROR: Daemon failed to start"
+                ssh "$REMOTE_HOST" "cat ~/.bdrun/logs/daemon.log" 2>/dev/null || true
+                exit 1
+              fi
+            done
+          fi
+
+          # Create SSH tunnel
+          echo "Creating SSH tunnel..."
+          ssh -f -N -L "$REMOTE_PORT:localhost:$REMOTE_PORT" "$REMOTE_HOST"
+          sleep 1
+
+          # Create local socket bridge
+          echo "Creating local socket..."
+          socat UNIX-LISTEN:"$LOCAL_SOCKET",fork TCP:localhost:$REMOTE_PORT &
+
+          echo ""
+          echo "=== Deployment Complete ==="
+          echo "Local socket: $LOCAL_SOCKET"
+          echo "Platform: $LOCAL_OS/$LOCAL_ARCH -> $REMOTE_OS/$REMOTE_ARCH"
+          echo ""
+
+      description: "Cross-platform SSH deployment"
+      creates_socket: true
+      cleanup_on_exit: false
+
+# How this works:
+#
+# 1. Detects remote OS and architecture via SSH
+# 2. Compares with local platform
+# 3. If different, searches for the correct pre-built binary:
+#    - Same directory as current binary
+#    - ../bin/ directory
+#    - ./bin/ directory
+# 4. Uses the matching binary for deployment
+#
+# Example scenarios:
+#
+# Scenario 1: macOS M1 -> Linux x86_64
+#   Local:  darwin/arm64
+#   Remote: linux/amd64
+#   Uses:   bin/bdrun-socket-linux-amd64
+#
+# Scenario 2: Linux x86_64 -> Linux x86_64
+#   Local:  linux/amd64
+#   Remote: linux/amd64
+#   Uses:   Current binary (same platform)
+#
+# Scenario 3: macOS Intel -> Linux ARM64
+#   Local:  darwin/amd64
+#   Remote: linux/arm64
+#   Uses:   bin/bdrun-socket-linux-arm64
+#
+# Building binaries for all platforms:
+#   make build-all
+#
+# Or manually:
+#   GOOS=linux GOARCH=amd64 go build -o bin/bdrun-socket-linux-amd64 ./cmd/bdrun-socket
+#   GOOS=linux GOARCH=arm64 go build -o bin/bdrun-socket-linux-arm64 ./cmd/bdrun-socket
+#   GOOS=darwin GOARCH=amd64 go build -o bin/bdrun-socket-darwin-amd64 ./cmd/bdrun-socket
+#   GOOS=darwin GOARCH=arm64 go build -o bin/bdrun-socket-darwin-arm64 ./cmd/bdrun-socket

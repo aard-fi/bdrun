@@ -1,0 +1,207 @@
+# Client config for ephemeral remote daemon deployment
+# This variant cleans up EVERYTHING on exit - useful for temporary/testing
+#
+# When client exits:
+# - Kills local socat
+# - Closes SSH tunnel
+# - Kills remote daemon
+# - Cleans up remote socket/files
+#
+# Use this for single-client, temporary scenarios
+
+transport:
+  type: socket
+  address: ~/.bdrun/remote-ephemeral.sock
+
+security:
+  tls:
+    enabled: false
+  auth:
+    type: none
+
+callback:
+  enabled: false
+
+logging:
+  level: info
+  format: text
+  output: stderr
+
+hooks:
+  pre_start:
+    # Deploy with full cleanup tracking
+    - command: bash
+      args:
+        - "-c"
+        - |
+          set -e
+
+          # Configuration
+          REMOTE_HOST="${BDRUN_REMOTE_HOST:-user@remote.example.com}"
+          REMOTE_PATH=".local/bin/bdrun-socket-$$"  # Unique per session
+          REMOTE_PATH_ABS="~/${REMOTE_PATH}"  # For SSH commands
+          REMOTE_SOCKET="~/.bdrun/logs/daemon-$$.sock"
+          REMOTE_PORT=$((19876 + $$ % 1000))  # Semi-unique port
+          LOCAL_SOCKET="$HOME/.bdrun/remote-ephemeral.sock"
+          LOCAL_BINARY="${BDRUN_EXECUTABLE:-$0}"
+          STATE_FILE="$HOME/.bdrun/hooks/ssh-ephemeral-$$.state"
+
+          echo "=== Ephemeral Remote Deployment ==="
+          echo "Remote host: $REMOTE_HOST"
+          echo "Remote port: $REMOTE_PORT"
+          echo "Session ID:  $$"
+          echo
+
+          # Create state file for cleanup
+          mkdir -p "$(dirname "$STATE_FILE")"
+          cat > "$STATE_FILE" <<STATE
+          REMOTE_HOST=$REMOTE_HOST
+          REMOTE_PATH=$REMOTE_PATH
+          REMOTE_PATH_ABS="~/${REMOTE_PATH}"  # For SSH commands
+          REMOTE_SOCKET=$REMOTE_SOCKET
+          REMOTE_PORT=$REMOTE_PORT
+          LOCAL_SOCKET=$LOCAL_SOCKET
+          STATE
+
+          echo "1. Copying binary to remote..."
+          scp -O -q "$LOCAL_BINARY" "$REMOTE_HOST:$REMOTE_PATH"
+          chmod +x "$REMOTE_PATH" 2>/dev/null || ssh "$REMOTE_HOST" "chmod +x $REMOTE_PATH_ABS"
+
+          echo "2. Starting remote daemon..."
+          ssh "$REMOTE_HOST" "nohup $REMOTE_PATH_ABS daemon --config /dev/stdin > ~/.bdrun/logs/daemon-$$.log 2>&1 & echo \$!" <<DAEMON_CONFIG > ~/.bdrun/logs/remote-pid-$$
+          transport:
+            type: socket
+            address: 127.0.0.1:$REMOTE_PORT
+            options:
+              network: tcp
+
+          execution:
+            allowed_commands:
+              - command: ".*"
+                regex: true
+                allowed_args: [".*"]
+                allow_pty: true
+            working_dir: ~
+
+          security:
+            socket_permissions:
+              required_mode: 0600
+              warn_only: true
+
+          logging:
+            level: debug
+            format: text
+            output: ~/.bdrun/logs/daemon-$$.log
+          DAEMON_CONFIG
+
+          REMOTE_DAEMON_PID=$(cat ~/.bdrun/logs/remote-pid-$$ 2>/dev/null || echo "unknown")
+          echo "   Remote daemon PID: $REMOTE_DAEMON_PID"
+          echo "REMOTE_DAEMON_PID=$REMOTE_DAEMON_PID" >> "$STATE_FILE"
+
+          # Wait for daemon
+          echo "3. Waiting for remote daemon..."
+          for i in {1..30}; do
+            if ssh "$REMOTE_HOST" "nc -z localhost $REMOTE_PORT 2>/dev/null"; then
+              echo "   Daemon ready!"
+              break
+            fi
+            sleep 0.5
+            if [ $i -eq 30 ]; then
+              echo "ERROR: Daemon failed to start"
+              ssh "$REMOTE_HOST" "cat ~/.bdrun/logs/daemon-$$.log" 2>/dev/null || true
+              exit 1
+            fi
+          done
+
+          echo "4. Creating SSH tunnel..."
+          ssh -f -N -L "$REMOTE_PORT:localhost:$REMOTE_PORT" "$REMOTE_HOST"
+          SSH_PID=$(pgrep -f "ssh.*$REMOTE_PORT:localhost:$REMOTE_PORT" | head -1)
+          echo "   SSH tunnel PID: $SSH_PID"
+          echo "SSH_PID=$SSH_PID" >> "$STATE_FILE"
+
+          sleep 1
+
+          echo "5. Creating local socket bridge..."
+          socat UNIX-LISTEN:"$LOCAL_SOCKET",fork TCP:localhost:$REMOTE_PORT &
+          SOCAT_PID=$!
+          echo "   socat PID: $SOCAT_PID"
+          echo "SOCAT_PID=$SOCAT_PID" >> "$STATE_FILE"
+
+          echo
+          echo "=== Deployment Complete ==="
+          echo "Local socket:  $LOCAL_SOCKET"
+          echo "State file:    $STATE_FILE"
+          echo
+          echo "NOTE: This is an ephemeral deployment."
+          echo "When this client exits, ALL components will be cleaned up:"
+          echo "  - Local socat (PID $SOCAT_PID)"
+          echo "  - SSH tunnel (PID $SSH_PID)"
+          echo "  - Remote daemon (PID $REMOTE_DAEMON_PID on $REMOTE_HOST)"
+          echo
+
+      description: "Ephemeral remote deployment with cleanup"
+      creates_socket: true
+      cleanup_on_exit: true  # IMPORTANT: Clean up on exit
+
+  post_start: []
+
+# Custom cleanup script (called automatically when client exits)
+# This is tracked by the PID tracking system in internal/client/hookpid.go
+#
+# To manually clean up all ephemeral sessions:
+#   for state in ~/.bdrun/hooks/ssh-ephemeral-*.state; do
+#     source "$state"
+#     kill $SOCAT_PID 2>/dev/null || true
+#     kill $SSH_PID 2>/dev/null || true
+#     ssh "$REMOTE_HOST" "kill $REMOTE_DAEMON_PID 2>/dev/null || true"
+#     ssh "$REMOTE_HOST" "rm -f $REMOTE_PATH $REMOTE_SOCKET ~/.bdrun/logs/daemon-$$.log" || true
+#     rm -f "$state"
+#   done
+
+# How this differs from persistent deployment:
+#
+# PERSISTENT (cleanup_on_exit: false):
+# - First client: deploys everything
+# - Second client: reuses existing deployment
+# - Manual cleanup: bdrun-socket cleanup
+# - Use case: Development, shared access, long-running
+#
+# EPHEMERAL (cleanup_on_exit: true):
+# - Each client: independent deployment
+# - On exit: everything cleaned up automatically
+# - No shared state between clients
+# - Use case: Testing, CI/CD, isolated environments, security
+
+# Environment variables:
+# - BDRUN_REMOTE_HOST: Override remote host (default: user@remote.example.com)
+
+# Testing:
+# 1. Start client in one terminal:
+#      BDRUN_REMOTE_HOST=myserver.com bdrun-socket ls -la
+#
+# 2. While running, check processes:
+#      ps aux | grep -E "(socat|ssh.*19)"
+#      ssh myserver.com "ps aux | grep bdrun-socket"
+#
+# 3. Exit client (Ctrl+C or wait for completion)
+#
+# 4. Verify cleanup:
+#      ps aux | grep -E "(socat|ssh.*19)"        # Should be gone
+#      ssh myserver.com "ps aux | grep bdrun"    # Should be gone
+
+# Security benefits of ephemeral mode:
+# - No lingering daemons on remote host
+# - Each session isolated
+# - Automatic cleanup prevents resource leaks
+# - Reduced attack surface (daemon only runs when needed)
+# - No leftover credentials/state
+
+# Example: CI/CD Pipeline
+#   pipeline:
+#     - deploy:
+#         script: |
+#           export BDRUN_REMOTE_HOST=build-server.ci
+#           ./bdrun-socket make build
+#           ./bdrun-socket make test
+#           ./bdrun-socket make deploy
+#           # Automatic cleanup when pipeline exits

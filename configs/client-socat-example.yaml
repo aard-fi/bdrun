@@ -39,7 +39,7 @@ hooks:
 #    - Checks if ~/.bdrun/bdrun.socket exists
 #    - Doesn't exist, so runs the socat hook
 #    - Socat starts and creates the listening socket
-#    - Client waits for socket to appear (up to 10 seconds)
+#    - Client waits for socket to appear (up to socket_timeout, default 10 seconds)
 #    - Socket appears, client connects
 #
 # 2. Second client runs (while first is still running):
