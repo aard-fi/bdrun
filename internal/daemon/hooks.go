@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -66,7 +66,7 @@ func (hm *HookManager) runSyncHook(hook config.HookCommand) error {
 		desc = hook.Command
 	}
 
-	log.Printf("Running pre-start hook: %s", desc)
+	slog.Info("Running pre-start hook", "hook", desc)
 
 	cmd := exec.CommandContext(hm.ctx, hook.Command, hook.Args...)
 
@@ -95,7 +95,7 @@ func (hm *HookManager) runSyncHook(hook config.HookCommand) error {
 		return fmt.Errorf("hook '%s' failed: %w", desc, err)
 	}
 
-	log.Printf("Pre-start hook completed: %s", desc)
+	slog.Info("Pre-start hook completed", "hook", desc)
 	return nil
 }
 
@@ -106,7 +106,7 @@ func (hm *HookManager) runAsyncHook(hook config.HookCommand, monitored bool) err
 		desc = hook.Command
 	}
 
-	log.Printf("Starting post-start hook: %s", desc)
+	slog.Info("Starting post-start hook", "hook", desc)
 
 	cmd := exec.CommandContext(hm.ctx, hook.Command, hook.Args...)
 
@@ -153,7 +153,7 @@ func (hm *HookManager) runAsyncHook(hook config.HookCommand, monitored bool) err
 	// Monitor the process
 	go hm.monitorProcess(hp)
 
-	log.Printf("Post-start hook started (PID %d): %s", cmd.Process.Pid, desc)
+	slog.Info("Post-start hook started", "pid", cmd.Process.Pid, "hook", desc)
 	return nil
 }
 
@@ -162,14 +162,14 @@ func (hm *HookManager) monitorProcess(hp *hookProcess) {
 	err := hp.cmd.Wait()
 
 	if err != nil {
-		log.Printf("Hook process exited with error: %s: %v", hp.description, err)
+		slog.Error("Hook process exited with error", "hook", hp.description, "error", err)
 	} else {
-		log.Printf("Hook process exited: %s", hp.description)
+		slog.Info("Hook process exited", "hook", hp.description)
 	}
 
 	// If this is a monitored process, signal shutdown
 	if hp.monitored {
-		log.Printf("Monitored hook process exited, triggering daemon shutdown")
+		slog.Warn("Monitored hook process exited, triggering daemon shutdown")
 		select {
 		case hm.shutdownC <- struct{}{}:
 		default:
@@ -195,7 +195,7 @@ func (hm *HookManager) Shutdown() {
 		return
 	}
 
-	log.Printf("Shutting down %d hook process(es)", len(processes))
+	slog.Info("Shutting down hook processes", "count", len(processes))
 
 	for _, hp := range processes {
 		if hp.cmd.Process != nil {
@@ -203,11 +203,11 @@ func (hm *HookManager) Shutdown() {
 			pgid, err := syscall.Getpgid(hp.cmd.Process.Pid)
 			if err == nil {
 				// Send SIGTERM to the process group
-				log.Printf("Terminating hook process group (PGID %d): %s", pgid, hp.description)
+				slog.Info("Terminating hook process group", "pgid", pgid, "hook", hp.description)
 				syscall.Kill(-pgid, syscall.SIGTERM)
 			} else {
 				// Fallback: just kill the process
-				log.Printf("Terminating hook process (PID %d): %s", hp.cmd.Process.Pid, hp.description)
+				slog.Info("Terminating hook process", "pid", hp.cmd.Process.Pid, "hook", hp.description)
 				hp.cmd.Process.Kill()
 			}
 		}

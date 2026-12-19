@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"sync"
 
@@ -50,7 +50,7 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 
 	// Run pre-start hooks (before creating listener)
 	if len(cfg.Hooks.PreStart) > 0 {
-		log.Printf("Running %d pre-start hook(s)", len(cfg.Hooks.PreStart))
+		slog.Info("Running pre-start hooks", "count", len(cfg.Hooks.PreStart))
 		if err := hookManager.RunPreStartHooks(cfg.Hooks.PreStart); err != nil {
 			cancel()
 			return nil, fmt.Errorf("pre-start hooks failed: %w", err)
@@ -100,7 +100,7 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 	if cfg.Transport.Type == "socket" && network == "unix" && cfg.Security.SocketPermissions.RequiredMode != 0 {
 		if err := socket.CheckSocketPermissions(cfg.Transport.Address, cfg.Security.SocketPermissions.RequiredMode); err != nil {
 			if cfg.Security.SocketPermissions.WarnOnly {
-				log.Printf("WARNING: %v", err)
+				slog.Warn("Socket permission warning", "error", err)
 			} else {
 				listener.Close()
 				cancel()
@@ -111,7 +111,7 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 
 	// Run post-start hooks (after listener is created)
 	if len(cfg.Hooks.PostStart) > 0 {
-		log.Printf("Running %d post-start hook(s)", len(cfg.Hooks.PostStart))
+		slog.Info("Running post-start hooks", "count", len(cfg.Hooks.PostStart))
 		if err := hookManager.RunPostStartHooks(cfg.Hooks.PostStart); err != nil {
 			listener.Close()
 			cancel()
@@ -133,13 +133,13 @@ func NewDaemon(ctx context.Context, cfg *config.DaemonConfig) (*Daemon, error) {
 
 // Run starts the daemon and accepts connections
 func (d *Daemon) Run() error {
-	log.Printf("Daemon listening on %s", d.listener.Addr())
+	slog.Info("Daemon listening", "address", d.listener.Addr())
 
 	// Monitor hook process exits in background
 	go func() {
 		select {
 		case <-d.hookManager.ShutdownSignal():
-			log.Printf("Hook manager signaled shutdown")
+			slog.Info("Hook manager signaled shutdown")
 			d.Shutdown()
 		case <-d.ctx.Done():
 		}
@@ -158,7 +158,7 @@ func (d *Daemon) Run() error {
 			if d.ctx.Err() != nil {
 				return nil
 			}
-			log.Printf("Failed to accept connection: %v", err)
+			slog.Error("Failed to accept connection", "error", err)
 			continue
 		}
 
@@ -171,7 +171,7 @@ func (d *Daemon) Run() error {
 func (d *Daemon) handleConnection(trans transport.Transport) {
 	defer trans.Close()
 
-	log.Printf("New connection from %s", trans.RemoteAddr())
+	slog.Debug("New connection", "remote", trans.RemoteAddr())
 
 	// Create session
 	sessionCtx, sessionCancel := context.WithCancel(d.ctx)
@@ -203,7 +203,7 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		// Receive message
 		data, err := trans.Receive(d.ctx)
 		if err != nil {
-			log.Printf("Failed to receive message: %v", err)
+			slog.Error("Failed to receive message", "error", err)
 			session.cancel()
 			<-senderDone
 			d.cleanupSession(session)
@@ -213,7 +213,7 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		// Parse message
 		var msg protocol.Message
 		if err := proto.Unmarshal(data, &msg); err != nil {
-			log.Printf("Failed to unmarshal message: %v", err)
+			slog.Error("Failed to unmarshal message", "error", err)
 			continue
 		}
 
@@ -226,7 +226,7 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 		// Handle message
 		response, err := d.handleMessage(session, &msg)
 		if err != nil {
-			log.Printf("Failed to handle message: %v", err)
+			slog.Error("Failed to handle message", "error", err)
 			// Send error response
 			errorMsg := d.createErrorMessage(session.ConnectionID, err.Error())
 			select {
@@ -258,11 +258,11 @@ func (d *Daemon) sessionSender(session *Session) {
 			}
 			data, err := proto.Marshal(msg)
 			if err != nil {
-				log.Printf("Failed to marshal message: %v", err)
+				slog.Error("Failed to marshal message", "error", err)
 				continue
 			}
 			if err := session.Transport.Send(d.ctx, data); err != nil {
-				log.Printf("Failed to send message: %v", err)
+				slog.Error("Failed to send message", "error", err)
 				return
 			}
 		case <-session.ctx.Done():
@@ -284,9 +284,9 @@ func (d *Daemon) registerSession(session *Session, requestedID string) {
 	d.sessions[id] = session
 	d.sessionMu.Unlock()
 	if requestedID != "" && requestedID != id {
-		log.Printf("Session registered: %s (requested %s was in use)", id, requestedID)
+		slog.Debug("Session registered", "session", id, "requested", requestedID)
 	} else {
-		log.Printf("Session registered: %s", id)
+		slog.Debug("Session registered", "session", id)
 	}
 }
 
@@ -300,7 +300,7 @@ func (d *Daemon) cleanupSession(session *Session) {
 			delete(d.sessions, session.ConnectionID)
 		}
 		d.sessionMu.Unlock()
-		log.Printf("Session cleaned up: %s", session.ConnectionID)
+		slog.Debug("Session cleaned up", "session", session.ConnectionID)
 	}
 
 	// Remove and terminate executions owned by this session.
@@ -316,7 +316,7 @@ func (d *Daemon) cleanupSession(session *Session) {
 
 	for _, exec := range owned {
 		if err := exec.Kill(); err != nil {
-			log.Printf("Failed to kill execution %s for session %s: %v", exec.ExecID, session.ConnectionID, err)
+			slog.Error("Failed to kill execution for session", "exec", exec.ExecID, "session", session.ConnectionID, "error", err)
 		}
 	}
 }
@@ -596,7 +596,7 @@ func (d *Daemon) streamOutput(session *Session, exec *CommandExecution) {
 	// markers before sending the exit code. Otherwise the client can observe
 	// EXIT_CODE and return while final stdout/stderr data is still in flight.
 	exitCode := <-exec.ExitCh
-	log.Printf("Command %s exited with code %d", exec.ExecID, exitCode)
+	slog.Info("Command exited", "exec", exec.ExecID, "code", exitCode)
 	streamWG.Wait()
 
 	// Send exit code

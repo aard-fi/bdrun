@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -296,7 +297,7 @@ func CleanupAllTrackedHooks() error {
 
 	for _, hook := range hooks {
 		if err := cleanupTrackedHook(hook.SocketPath); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to cleanup hook for %s: %v\n", hook.SocketPath, err)
+			slog.Warn("Failed to cleanup hook", "socket", hook.SocketPath, "error", err)
 		}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/aard-fi/bdrun/internal/client"
 	"github.com/aard-fi/bdrun/internal/config"
 	"github.com/aard-fi/bdrun/internal/daemon"
+	"github.com/aard-fi/bdrun/internal/logging"
 	_ "github.com/aard-fi/bdrun/internal/transport/socket" // Register socket transport
 )
 
@@ -90,10 +92,14 @@ func runDaemon() {
 	}
 
 	// Set up logging
-	setupLogging(&cfg.Logging)
+	cleanupLogging, err := setupLogging(&cfg.Logging)
+	if err != nil {
+		log.Fatalf("Failed to set up logging: %v", err)
+	}
+	defer cleanupLogging()
 
-	log.Printf("Starting bdrun daemon (version %s)", version)
-	log.Printf("Listening on: %s", cfg.Transport.Address)
+	slog.Info("Starting bdrun daemon", "version", version)
+	slog.Info("Listening", "address", cfg.Transport.Address)
 
 	// Create daemon
 	ctx, cancel := context.WithCancel(context.Background())
@@ -101,7 +107,8 @@ func runDaemon() {
 
 	d, err := daemon.NewDaemon(ctx, cfg)
 	if err != nil {
-		log.Fatalf("Failed to create daemon: %v", err)
+		slog.Error("Failed to create daemon", "error", err)
+		os.Exit(1)
 	}
 
 	// Set up signal handling
@@ -117,17 +124,18 @@ func runDaemon() {
 	// Wait for signal or error
 	select {
 	case sig := <-sigCh:
-		log.Printf("Received signal %v, shutting down...", sig)
+		slog.Info("Received signal, shutting down", "signal", sig)
 		if err := d.Shutdown(); err != nil {
-			log.Printf("Error during shutdown: %v", err)
+			slog.Error("Error during shutdown", "error", err)
 		}
 	case err := <-errCh:
 		if err != nil {
-			log.Fatalf("Daemon error: %v", err)
+			slog.Error("Daemon error", "error", err)
+			os.Exit(1)
 		}
 	}
 
-	log.Printf("Daemon stopped")
+	slog.Info("Daemon stopped")
 }
 
 func runMultiCall(commandName string) {
@@ -169,6 +177,13 @@ func runMultiCall(commandName string) {
 		fmt.Fprintf(os.Stderr, "Hint: Create ~/.config/bdrun/%s.yaml or ~/.config/bdrun/client.yaml\n", commandName)
 		os.Exit(1)
 	}
+
+	cleanupLogging, err := setupLogging(&cfg.Logging)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to set up logging: %v\n", err)
+		os.Exit(1)
+	}
+	defer cleanupLogging()
 
 	// Override socket path from environment variable if set
 	if socketPath := os.Getenv("BDRUN_SOCKET"); socketPath != "" {
@@ -237,6 +252,13 @@ func runClient() {
 			os.Exit(1)
 		}
 	}
+
+	cleanupLogging, err := setupLogging(&cfg.Logging)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to set up logging: %v\n", err)
+		os.Exit(1)
+	}
+	defer cleanupLogging()
 
 	// Override socket path from environment variable if set
 	// This takes precedence over config file
@@ -330,19 +352,8 @@ func executeRemoteCommand(cfg *config.ClientConfig, cmd string, args []string) i
 	return exitCode
 }
 
-func setupLogging(cfg *config.LoggingConfig) {
-	// Configure logging based on config
-	// For now, just log to stdout/stderr
-	// TODO: Implement proper logging with levels and formats
-
-	if cfg.Output != "" && cfg.Output != "stdout" && cfg.Output != "stderr" {
-		// Log to file
-		f, err := os.OpenFile(cfg.Output, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			log.Fatalf("Failed to open log file: %v", err)
-		}
-		log.SetOutput(f)
-	}
+func setupLogging(cfg *config.LoggingConfig) (func(), error) {
+	return logging.Configure(cfg)
 }
 
 func printHelp() {

@@ -167,7 +167,7 @@
     the socket factory always uses Unix sockets. Implement TCP support or
     remove/fix the affected examples.
 
-  - [ ] *F19 (medium) — Logging config level/format/client ignored*
+  - [X] *F19 (medium) — Logging config level/format/client ignored*
     :PROPERTIES:
     :FILES: cmd/bdrun-socket/main.go
     :END:

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -185,7 +185,7 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 		// Put terminal in raw mode
 		oldState, err = term.MakeRaw(int(os.Stdin.Fd()))
 		if err != nil {
-			log.Printf("Warning: failed to set raw mode: %v", err)
+			slog.Warn("Failed to set raw mode", "error", err)
 		}
 		defer func() {
 			if oldState != nil {
@@ -326,7 +326,7 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 				}
 				if err := c.sendMessageCtx(ctx, msg); err != nil {
 					if ctx.Err() == nil {
-						log.Printf("Failed to send stdin: %v", err)
+						slog.Warn("Failed to send stdin", "error", err)
 					}
 					return
 				}
@@ -347,7 +347,7 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 						Payload:      payload,
 					}
 					if err := c.sendMessageCtx(ctx, msg); err != nil && ctx.Err() == nil {
-						log.Printf("Failed to send stdin EOF: %v", err)
+						slog.Warn("Failed to send stdin EOF", "error", err)
 					}
 				}
 				return
@@ -477,7 +477,7 @@ func (c *Client) Close() error {
 func cleanupHookList(socketPaths []string) {
 	for _, socketPath := range socketPaths {
 		if err := cleanupTrackedHook(socketPath); err != nil {
-			log.Printf("Warning: failed to cleanup hook for %s: %v", socketPath, err)
+			slog.Warn("Failed to cleanup hook", "socket", socketPath, "error", err)
 		}
 	}
 }
@@ -569,7 +569,7 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 				return fail(fmt.Errorf("failed to check socket %s: %w", socketPath, err))
 			}
 			if live {
-				log.Printf("Socket %s already has a live listener, skipping socket-creating hook: %s", socketPath, hook.Description)
+				slog.Info("Socket already has a live listener, skipping socket-creating hook", "socket", socketPath, "hook", hook.Description)
 				continue
 			}
 		}
@@ -579,7 +579,7 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 			desc = hook.Command
 		}
 
-		log.Printf("Running client pre-start hook: %s", desc)
+		slog.Info("Running client pre-start hook", "hook", desc)
 
 		cmd := exec.CommandContext(ctx, hook.Command, hook.Args...)
 
@@ -620,8 +620,8 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 				hookDone <- cmd.Wait()
 			}()
 
-			log.Printf("Socket-creating hook started (PID %d): %s", cmd.Process.Pid, desc)
-			log.Printf("Waiting for socket %s to be created...", socketPath)
+			slog.Info("Socket-creating hook started", "pid", cmd.Process.Pid, "hook", desc)
+			slog.Info("Waiting for socket to be created", "socket", socketPath)
 
 			// Track the PID for later cleanup
 			if err := trackSocketHook(socketPath, cmd.Process.Pid, desc); err != nil {
@@ -639,7 +639,7 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 			deadline := time.Now().Add(timeout)
 			for {
 				if _, err := os.Stat(socketPath); err == nil {
-					log.Printf("Socket %s created successfully", socketPath)
+					slog.Info("Socket created successfully", "socket", socketPath)
 
 					// Add to cleanup list if cleanup_on_exit is true
 					if hook.CleanupOnExit {
@@ -672,7 +672,7 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 				return fail(fmt.Errorf("hook '%s' failed: %w", desc, err))
 			}
 
-			log.Printf("Client pre-start hook completed: %s", desc)
+			slog.Info("Client pre-start hook completed", "hook", desc)
 		}
 	}
 

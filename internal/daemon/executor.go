@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -306,7 +306,7 @@ func (ce *CommandExecution) waitForExit() {
 	}
 
 	if ce.timeout > 0 && errors.Is(ce.ctx.Err(), context.DeadlineExceeded) {
-		log.Printf("Execution %s timed out after %s", ce.ExecID, ce.timeout)
+		slog.Warn("Execution timed out", "exec", ce.ExecID, "timeout", ce.timeout)
 		exitCode = 124
 	} else if err != nil {
 		exitCode = -1
