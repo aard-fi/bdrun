@@ -335,10 +335,11 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 	// Generate execution ID
 	execID := generateExecID()
 
-	// Prepare environment
-	env := os.Environ()
-	for key, val := range req.Env {
-		env = append(env, fmt.Sprintf("%s=%s", key, val))
+	// Prepare environment: filter the daemon environment through the same
+	// allowlist so host secrets are not inherited by proxied commands.
+	env, err := buildCommandEnv(os.Environ(), req.Env, d.config.Execution.AllowedEnvVars)
+	if err != nil {
+		return nil, fmt.Errorf("environment validation failed: %w", err)
 	}
 
 	// Determine working directory

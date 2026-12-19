@@ -3,6 +3,8 @@ package daemon
 import (
 	"fmt"
 	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/aard-fi/bdrun/internal/config"
 )
@@ -112,6 +114,27 @@ func (cv *CommandValidator) Validate(cmd string, args []string, needsPTY bool) e
 	return nil
 }
 
+func compileEnvPatterns(allowed []string) ([]*regexp.Regexp, error) {
+	patterns := make([]*regexp.Regexp, 0, len(allowed))
+	for _, pattern := range allowed {
+		re, err := regexp.Compile("^" + pattern + "$")
+		if err != nil {
+			return nil, fmt.Errorf("invalid env var pattern %q: %w", pattern, err)
+		}
+		patterns = append(patterns, re)
+	}
+	return patterns, nil
+}
+
+func envKeyAllowed(key string, patterns []*regexp.Regexp) bool {
+	for _, pattern := range patterns {
+		if pattern.MatchString(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateEnv validates environment variables against allowed list
 func ValidateEnv(env map[string]string, allowed []string) error {
 	if len(allowed) == 0 {
@@ -122,29 +145,57 @@ func ValidateEnv(env map[string]string, allowed []string) error {
 		return nil
 	}
 
-	// Compile allowed patterns
-	allowedPatterns := make([]*regexp.Regexp, 0, len(allowed))
-	for _, pattern := range allowed {
-		re, err := regexp.Compile("^" + pattern + "$")
-		if err != nil {
-			return fmt.Errorf("invalid env var pattern %q: %w", pattern, err)
-		}
-		allowedPatterns = append(allowedPatterns, re)
+	allowedPatterns, err := compileEnvPatterns(allowed)
+	if err != nil {
+		return err
 	}
 
 	// Check each env var
 	for key := range env {
-		allowed := false
-		for _, pattern := range allowedPatterns {
-			if pattern.MatchString(key) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
+		if !envKeyAllowed(key, allowedPatterns) {
 			return fmt.Errorf("environment variable not allowed: %s", key)
 		}
 	}
 
 	return nil
+}
+
+// buildCommandEnv builds the child environment from variables that match the
+// allowlist. The daemon's own environment is filtered too, so unrelated host
+// secrets are not inherited by proxied commands. Request values override
+// inherited ones.
+func buildCommandEnv(base []string, request map[string]string, allowed []string) ([]string, error) {
+	patterns, err := compileEnvPatterns(allowed)
+	if err != nil {
+		return nil, err
+	}
+
+	envMap := make(map[string]string)
+	for _, entry := range base {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if envKeyAllowed(key, patterns) {
+			envMap[key] = value
+		}
+	}
+	for key, value := range request {
+		if !envKeyAllowed(key, patterns) {
+			return nil, fmt.Errorf("environment variable not allowed: %s", key)
+		}
+		envMap[key] = value
+	}
+
+	keys := make([]string, 0, len(envMap))
+	for key := range envMap {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	env := make([]string, 0, len(keys))
+	for _, key := range keys {
+		env = append(env, key+"="+envMap[key])
+	}
+	return env, nil
 }
