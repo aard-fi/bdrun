@@ -39,14 +39,14 @@ func TestCleanupSessionKillsOwnedExecutions(t *testing.T) {
 		SendCh:       make(chan *protocol.Message, 1),
 	}
 
-	exec, err := NewCommandExecution(sessionCtx, "owned-exec", "sleep", []string{"60"}, nil, "", false, nil)
+	exec, err := NewCommandExecution(sessionCtx, "owned-exec", "sleep", []string{"60"}, nil, "", false, nil, 0)
 	if err != nil {
 		t.Fatalf("NewCommandExecution failed: %v", err)
 	}
 	exec.owner = session
 	d.executions[exec.ExecID] = exec
 
-	otherExec, err := NewCommandExecution(sessionCtx, "other-exec", "sleep", []string{"60"}, nil, "", false, nil)
+	otherExec, err := NewCommandExecution(sessionCtx, "other-exec", "sleep", []string{"60"}, nil, "", false, nil, 0)
 	if err != nil {
 		t.Fatalf("NewCommandExecution (other) failed: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestKillTerminatesGrandchildren(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
 	script := `sleep 60 & echo $! > "$1"; wait`
 
-	exec, err := NewCommandExecution(context.Background(), "pgid-test", "sh", []string{"-c", script, "sh", pidFile}, nil, "", false, nil)
+	exec, err := NewCommandExecution(context.Background(), "pgid-test", "sh", []string{"-c", script, "sh", pidFile}, nil, "", false, nil, 0)
 	if err != nil {
 		t.Fatalf("NewCommandExecution failed: %v", err)
 	}

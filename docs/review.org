@@ -138,7 +138,7 @@
 
 * Missing / unfinished
 
-  - [ ] *F15 (high) — =execution.timeout= is never enforced*
+  - [X] *F15 (high) — =execution.timeout= is never enforced*
     :PROPERTIES:
     :FILES: internal/daemon/executor.go internal/daemon/daemon.go
     :END:

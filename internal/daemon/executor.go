@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // Executor handles command execution (non-PTY mode)
@@ -168,21 +171,31 @@ type CommandExecution struct {
 	owner    *Session
 	ctx      context.Context
 	cancel   context.CancelFunc
+	timeout  time.Duration
 	StdoutCh chan []byte
 	StderrCh chan []byte
 	ExitCh   chan int
 	mu       sync.Mutex
 }
 
-// NewCommandExecution creates a new command execution
-func NewCommandExecution(ctx context.Context, execID string, cmd string, args []string, env []string, workingDir string, usePTY bool, ptySize *PTYSize) (*CommandExecution, error) {
-	execCtx, cancel := context.WithCancel(ctx)
+// NewCommandExecution creates a new command execution. A positive timeout
+// enforces the configured execution.timeout; timed-out commands are terminated
+// as a process group and report exit code 124.
+func NewCommandExecution(ctx context.Context, execID string, cmd string, args []string, env []string, workingDir string, usePTY bool, ptySize *PTYSize, timeout time.Duration) (*CommandExecution, error) {
+	var execCtx context.Context
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		execCtx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		execCtx, cancel = context.WithCancel(ctx)
+	}
 
 	ce := &CommandExecution{
 		ExecID:   execID,
 		UsesPTY:  usePTY,
 		ctx:      execCtx,
 		cancel:   cancel,
+		timeout:  timeout,
 		StdoutCh: make(chan []byte, 100),
 		StderrCh: make(chan []byte, 100),
 		ExitCh:   make(chan int, 1),
@@ -292,7 +305,10 @@ func (ce *CommandExecution) waitForExit() {
 		exitCode, err = ce.Regular.Wait()
 	}
 
-	if err != nil {
+	if ce.timeout > 0 && errors.Is(ce.ctx.Err(), context.DeadlineExceeded) {
+		log.Printf("Execution %s timed out after %s", ce.ExecID, ce.timeout)
+		exitCode = 124
+	} else if err != nil {
 		exitCode = -1
 	}
 

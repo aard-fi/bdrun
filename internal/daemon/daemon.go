@@ -376,7 +376,7 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 	}
 
 	// Create execution owned by this session so disconnects can terminate it.
-	exec, err := NewCommandExecution(session.ctx, execID, req.Command, req.Args, env, workingDir, req.AllocatePty, ptySize)
+	exec, err := NewCommandExecution(session.ctx, execID, req.Command, req.Args, env, workingDir, req.AllocatePty, ptySize, d.config.Execution.Timeout)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create execution: %w", err)
 	}

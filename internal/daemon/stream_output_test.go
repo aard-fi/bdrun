@@ -30,7 +30,7 @@ func TestStreamOutputSendsAllDataAndEOFsBeforeExit(t *testing.T) {
 
 	// Output enough data to exercise multiple reads and both streams.
 	payload := strings.Repeat("x", 40*1024)
-	exec, err := NewCommandExecution(sessionCtx, "stream-exec", "sh", []string{"-c", "printf '%s' '" + payload + "'; printf 'trailing-stderr' >&2"}, nil, "", false, nil)
+	exec, err := NewCommandExecution(sessionCtx, "stream-exec", "sh", []string{"-c", "printf '%s' '" + payload + "'; printf 'trailing-stderr' >&2"}, nil, "", false, nil, 0)
 	if err != nil {
 		t.Fatalf("NewCommandExecution failed: %v", err)
 	}
