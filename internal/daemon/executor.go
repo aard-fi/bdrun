@@ -98,6 +98,9 @@ func NewExecutor(ctx context.Context, cmd string, args []string, env []string, w
 func (e *Executor) WriteStdin(data []byte) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.stdin == nil {
+		return 0, io.ErrClosedPipe
+	}
 	return e.stdin.Write(data)
 }
 
@@ -105,7 +108,12 @@ func (e *Executor) WriteStdin(data []byte) (int, error) {
 func (e *Executor) CloseStdin() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.stdin.Close()
+	if e.stdin == nil {
+		return nil
+	}
+	err := e.stdin.Close()
+	e.stdin = nil
+	return err
 }
 
 // ReadStdout reads from the command's stdout
@@ -118,9 +126,32 @@ func (e *Executor) ReadStderr(p []byte) (int, error) {
 	return e.stderr.Read(p)
 }
 
+// closeStdout releases the parent's read end of the stdout pipe.
+func (e *Executor) closeStdout() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stdout != nil {
+		_ = e.stdout.Close()
+		e.stdout = nil
+	}
+}
+
+// closeStderr releases the parent's read end of the stderr pipe.
+func (e *Executor) closeStderr() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stderr != nil {
+		_ = e.stderr.Close()
+		e.stderr = nil
+	}
+}
+
 // Wait waits for the command to complete and returns the exit code
 func (e *Executor) Wait() (int, error) {
 	err := e.cmd.Wait()
+
+	// Release the parent's write end of stdin as soon as the child exits.
+	_ = e.CloseStdin()
 
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -255,6 +286,7 @@ func (ce *CommandExecution) readPTYOutput() {
 // readStdout reads from regular stdout
 func (ce *CommandExecution) readStdout() {
 	defer close(ce.StdoutCh)
+	defer ce.Regular.closeStdout()
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ce.Regular.ReadStdout(buf)
@@ -276,6 +308,7 @@ func (ce *CommandExecution) readStdout() {
 // readStderr reads from regular stderr
 func (ce *CommandExecution) readStderr() {
 	defer close(ce.StderrCh)
+	defer ce.Regular.closeStderr()
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := ce.Regular.ReadStderr(buf)

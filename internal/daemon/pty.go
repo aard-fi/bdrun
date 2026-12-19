@@ -57,7 +57,12 @@ func NewPTYExecutor(ctx context.Context, cmd string, args []string, env []string
 			X:    size.X,
 			Y:    size.Y,
 		}); err != nil {
-			ptmx.Close()
+			// The child is already running; close the master, terminate its
+			// process group, and reap it so a sizing failure cannot leak a
+			// process or a zombie.
+			_ = ptmx.Close()
+			_ = killProcessGroup(execCmd)
+			_ = execCmd.Wait()
 			cancel()
 			return nil, fmt.Errorf("failed to set PTY size: %w", err)
 		}

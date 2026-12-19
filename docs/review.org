@@ -223,7 +223,7 @@
     leave Sequence zero. Either use sequence numbers for ordering or stop
     pretending they matter.
 
-  - [ ] *F26 (low) — Error handling around PTY startup leaks child process*
+  - [X] *F26 (low) — Error handling around PTY startup leaks child process*
     :PROPERTIES:
     :FILES: internal/daemon/pty.go internal/daemon/executor.go
     :END:
