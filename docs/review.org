@@ -84,7 +84,7 @@
     kill a reused PID/process group. Clean up started hooks on every error
     path, wait on timeout, and verify PID identity/start time.
 
-  - [ ] *F9 (medium) — Stale socket files skip hook startup and break dial*
+  - [X] *F9 (medium) — Stale socket files skip hook startup and break dial*
     :PROPERTIES:
     :FILES: internal/client/client.go
     :END:

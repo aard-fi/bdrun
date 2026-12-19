@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,5 +195,89 @@ func TestCleanupTrackedHookRefusesReusedPID(t *testing.T) {
 	}
 	if _, err := os.Stat(socketPath); err != nil {
 		t.Errorf("socket placeholder should not be removed on identity mismatch: %v", err)
+	}
+}
+
+func shortClientTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "bdrun-client-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func TestRunClientHooksReplacesStaleSocket(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	dir := shortClientTempDir(t)
+	socketPath := filepath.Join(dir, "stale.sock")
+	marker := filepath.Join(dir, "ran")
+
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("net.ListenUnix: %v", err)
+	}
+	ln.SetUnlinkOnClose(false)
+	if err := ln.Close(); err != nil {
+		t.Fatalf("close stale listener: %v", err)
+	}
+
+	hooks := []config.HookCommand{{
+		Command:       "sh",
+		Args:          []string{"-c", `echo ran > "$1"; touch "$2"; exec sleep 60`, "sh", marker, socketPath},
+		Description:   "replace stale socket",
+		CreatesSocket: true,
+		SocketTimeout: 2 * time.Second,
+		CleanupOnExit: true,
+	}}
+
+	cleanupList, started, err := runClientHooks(hooks, socketPath)
+	if err != nil {
+		t.Fatalf("runClientHooks failed: %v", err)
+	}
+	defer cleanupHookList(started)
+	if len(cleanupList) != 1 {
+		t.Fatalf("expected cleanup entry for started hook, got %d", len(cleanupList))
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("hook did not run after stale socket was removed: %v", err)
+	}
+}
+
+func TestRunClientHooksSkipsLiveSocket(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	dir := shortClientTempDir(t)
+	socketPath := filepath.Join(dir, "live.sock")
+	marker := filepath.Join(dir, "ran")
+
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("net.ListenUnix: %v", err)
+	}
+	defer ln.Close()
+
+	hooks := []config.HookCommand{{
+		Command:       "sh",
+		Args:          []string{"-c", `echo ran > "$1"; sleep 60`, "sh", marker},
+		Description:   "should be skipped",
+		CreatesSocket: true,
+		SocketTimeout: 2 * time.Second,
+		CleanupOnExit: true,
+	}}
+
+	cleanupList, _, err := runClientHooks(hooks, socketPath)
+	if err != nil {
+		t.Fatalf("runClientHooks failed: %v", err)
+	}
+	if len(cleanupList) != 0 {
+		t.Fatalf("expected no cleanup entry for skipped hook, got %d", len(cleanupList))
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("socket-creating hook should have been skipped, marker stat err: %v", err)
 	}
 }

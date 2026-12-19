@@ -2,9 +2,11 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -428,6 +430,38 @@ func stopHookProcess(cmd *exec.Cmd, done <-chan error) {
 	}
 }
 
+// socketPathLive reports whether path is a socket with a live listener. A
+// stale socket (connection refused) or vanished path is removed if necessary
+// so a socket-creating hook can start. Non-socket paths are left untouched.
+func socketPathLive(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return false, fmt.Errorf("refusing to remove non-socket path: %s", path)
+	}
+
+	conn, err := net.DialTimeout("unix", path, 200*time.Millisecond)
+	if err == nil {
+		conn.Close()
+		return true, nil
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.ENOENT) {
+		return false, fmt.Errorf("failed to probe existing socket %s: %w", path, err)
+	}
+	if errors.Is(err, syscall.ENOENT) {
+		return false, nil
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("failed to remove stale socket %s: %w", path, err)
+	}
+	return false, nil
+}
+
 // runClientHooks runs client-side hooks. It returns the socket paths to clean
 // up on normal client exit (cleanup_on_exit true) and all socket paths started
 // by this invocation (for cleanup if client initialization fails).
@@ -442,10 +476,15 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []
 	}
 
 	for _, hook := range hooks {
-		// If this hook creates the socket, check if it already exists
+		// If this hook creates the socket, skip it only when a live listener is
+		// already present. Stale socket files are removed so the hook can start.
 		if hook.CreatesSocket {
-			if _, err := os.Stat(socketPath); err == nil {
-				log.Printf("Socket %s already exists, skipping socket-creating hook: %s", socketPath, hook.Description)
+			live, err := socketPathLive(socketPath)
+			if err != nil {
+				return fail(fmt.Errorf("failed to check socket %s: %w", socketPath, err))
+			}
+			if live {
+				log.Printf("Socket %s already has a live listener, skipping socket-creating hook: %s", socketPath, hook.Description)
 				continue
 			}
 		}
