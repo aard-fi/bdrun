@@ -74,7 +74,7 @@
     listening, and chmods after bind. Avoid removing a live socket (probe
     or use a lock), refuse non-socket paths, and set permissions safely.
 
-  - [ ] *F8 (high) — Client hook lifecycle leaks and stale tracking*
+  - [X] *F8 (high) — Client hook lifecycle leaks and stale tracking*
     :PROPERTIES:
     :FILES: internal/client/client.go internal/client/hookpid.go
     :END:

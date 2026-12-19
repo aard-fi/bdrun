@@ -1,14 +1,17 @@
 package client
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // getPIDTrackingDir returns the directory for PID tracking files
@@ -32,7 +35,28 @@ func socketHash(socketPath string) string {
 	return hex.EncodeToString(hash[:])[:16]
 }
 
-// trackSocketHook stores PID and command info for a socket-creating hook
+// processStartTime returns an OS-provided start time string for a PID. It is
+// used together with the PID to avoid signalling an unrelated process after
+// PID reuse.
+func processStartTime(pid int) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "lstart=")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	started := strings.TrimSpace(string(out))
+	if started == "" {
+		return "", fmt.Errorf("ps returned empty start time")
+	}
+	return started, nil
+}
+
+// trackSocketHook stores PID, process start time and command info for a
+// socket-creating hook.
 func trackSocketHook(socketPath string, pid int, description string) error {
 	dir, err := getPIDTrackingDir()
 	if err != nil {
@@ -41,27 +65,41 @@ func trackSocketHook(socketPath string, pid int, description string) error {
 
 	hash := socketHash(socketPath)
 
+	started, _ := processStartTime(pid)
+	pgid := 0
+	if currentPGID, err := syscall.Getpgid(pid); err == nil {
+		pgid = currentPGID
+	}
+
+	// Write info file first so a PID file only exists when tracking is complete.
+	infoFile := filepath.Join(dir, hash+".info")
+	info := fmt.Sprintf("socket=%s\ndescription=%s\nstarted=%s\npgid=%d\n", socketPath, description, started, pgid)
+	if err := os.WriteFile(infoFile, []byte(info), 0600); err != nil {
+		return fmt.Errorf("failed to write info file: %w", err)
+	}
+
 	// Write PID file
 	pidFile := filepath.Join(dir, hash+".pid")
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0600); err != nil {
+		os.Remove(infoFile)
 		return fmt.Errorf("failed to write PID file: %w", err)
-	}
-
-	// Write info file
-	infoFile := filepath.Join(dir, hash+".info")
-	info := fmt.Sprintf("socket=%s\ndescription=%s\n", socketPath, description)
-	if err := os.WriteFile(infoFile, []byte(info), 0600); err != nil {
-		return fmt.Errorf("failed to write info file: %w", err)
 	}
 
 	return nil
 }
 
-// getTrackedHookPID retrieves the PID for a socket-creating hook
-func getTrackedHookPID(socketPath string) (int, bool, error) {
+type trackedHook struct {
+	PID         int
+	PGID        int
+	Started     string
+	SocketPath  string
+	Description string
+}
+
+func readTrackedHookInfo(socketPath string) (*trackedHook, error) {
 	dir, err := getPIDTrackingDir()
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
 
 	hash := socketHash(socketPath)
@@ -70,53 +108,115 @@ func getTrackedHookPID(socketPath string) (int, bool, error) {
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, false, nil
+			return nil, nil
 		}
-		return 0, false, err
+		return nil, err
 	}
 
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
-		return 0, false, fmt.Errorf("invalid PID in tracking file: %w", err)
+		return nil, fmt.Errorf("invalid PID in tracking file: %w", err)
 	}
 
-	return pid, true, nil
-}
-
-// cleanupTrackedHook kills the tracked process and removes tracking files
-func cleanupTrackedHook(socketPath string) error {
-	pid, exists, err := getTrackedHookPID(socketPath)
-	if err != nil {
-		return err
-	}
-
-	if !exists {
-		return nil // Nothing to clean up
-	}
-
-	// Check if process is still running
-	process, err := os.FindProcess(pid)
-	if err == nil {
-		// Try to get the process group and kill it
-		pgid, err := syscall.Getpgid(pid)
-		if err == nil {
-			// Kill the entire process group
-			syscall.Kill(-pgid, syscall.SIGTERM)
-		} else {
-			// Fallback: just kill the process
-			process.Kill()
+	hook := &trackedHook{PID: pid, SocketPath: socketPath}
+	if infoData, err := os.ReadFile(filepath.Join(dir, hash+".info")); err == nil {
+		for _, line := range strings.Split(string(infoData), "\n") {
+			switch {
+			case strings.HasPrefix(line, "socket="):
+				hook.SocketPath = strings.TrimPrefix(line, "socket=")
+			case strings.HasPrefix(line, "description="):
+				hook.Description = strings.TrimPrefix(line, "description=")
+			case strings.HasPrefix(line, "started="):
+				hook.Started = strings.TrimPrefix(line, "started=")
+			case strings.HasPrefix(line, "pgid="):
+				if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "pgid=")); err == nil {
+					hook.PGID = pgid
+				}
+			}
 		}
 	}
+	return hook, nil
+}
 
-	// Remove tracking files
-	dir, _ := getPIDTrackingDir()
+// getTrackedHookPID retrieves the PID for a socket-creating hook
+func getTrackedHookPID(socketPath string) (int, bool, error) {
+	hook, err := readTrackedHookInfo(socketPath)
+	if err != nil || hook == nil {
+		return 0, false, err
+	}
+	return hook.PID, true, nil
+}
+
+func removeTrackingFiles(socketPath string) {
+	dir, err := getPIDTrackingDir()
+	if err != nil {
+		return
+	}
 	hash := socketHash(socketPath)
 	os.Remove(filepath.Join(dir, hash+".pid"))
 	os.Remove(filepath.Join(dir, hash+".info"))
+}
 
-	// Remove socket file
-	os.Remove(socketPath)
+// terminateTrackedProcess sends SIGTERM to the tracked process group, then
+// SIGKILL if it does not exit promptly.
+func terminateTrackedProcess(pid, pgid int) {
+	kill := func(sig syscall.Signal) {
+		if pgid > 0 {
+			if err := syscall.Kill(-pgid, sig); err == nil {
+				return
+			}
+		}
+		_ = syscall.Kill(pid, sig)
+	}
 
+	kill(syscall.SIGTERM)
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	kill(syscall.SIGKILL)
+}
+
+// cleanupTrackedHook kills the tracked process and removes tracking files.
+// It refuses to signal a PID whose start time no longer matches the recorded
+// identity (for example after PID reuse).
+func cleanupTrackedHook(socketPath string) error {
+	hook, err := readTrackedHookInfo(socketPath)
+	if err != nil {
+		return err
+	}
+	if hook == nil {
+		return nil
+	}
+
+	removeFiles := func() {
+		removeTrackingFiles(socketPath)
+		if hook.SocketPath != "" && hook.SocketPath != socketPath {
+			removeTrackingFiles(hook.SocketPath)
+		}
+	}
+
+	if hook.PID > 0 {
+		if err := syscall.Kill(hook.PID, 0); err == nil {
+			currentStarted, startErr := processStartTime(hook.PID)
+			if hook.Started == "" || startErr != nil || currentStarted != hook.Started {
+				removeFiles()
+				return fmt.Errorf("refusing to kill tracked hook PID %d: process identity could not be verified", hook.PID)
+			}
+			terminateTrackedProcess(hook.PID, hook.PGID)
+		}
+	}
+
+	removeFiles()
+
+	// Remove socket file only after we either terminated the verified hook or
+	// found that the recorded PID was already gone.
+	if socketPath != "" {
+		os.Remove(socketPath)
+	}
 	return nil
 }
 
@@ -165,30 +265,26 @@ func getAllTrackedHooks() ([]trackedHook, error) {
 			continue
 		}
 
-		socketPath := ""
-		description := ""
+		hook := trackedHook{PID: pid}
 		for _, line := range strings.Split(string(infoData), "\n") {
-			if strings.HasPrefix(line, "socket=") {
-				socketPath = strings.TrimPrefix(line, "socket=")
-			} else if strings.HasPrefix(line, "description=") {
-				description = strings.TrimPrefix(line, "description=")
+			switch {
+			case strings.HasPrefix(line, "socket="):
+				hook.SocketPath = strings.TrimPrefix(line, "socket=")
+			case strings.HasPrefix(line, "description="):
+				hook.Description = strings.TrimPrefix(line, "description=")
+			case strings.HasPrefix(line, "started="):
+				hook.Started = strings.TrimPrefix(line, "started=")
+			case strings.HasPrefix(line, "pgid="):
+				if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "pgid=")); err == nil {
+					hook.PGID = pgid
+				}
 			}
 		}
 
-		hooks = append(hooks, trackedHook{
-			PID:         pid,
-			SocketPath:  socketPath,
-			Description: description,
-		})
+		hooks = append(hooks, hook)
 	}
 
 	return hooks, nil
-}
-
-type trackedHook struct {
-	PID         int
-	SocketPath  string
-	Description string
 }
 
 // CleanupAllTrackedHooks cleans up all tracked socket-creating processes

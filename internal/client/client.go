@@ -36,29 +36,34 @@ type Client struct {
 func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
 	// Run pre-start hooks (e.g., start socat proxy)
 	var cleanupHooks []string
+	var startedHooks []string
 	if len(cfg.Hooks.PreStart) > 0 {
-		hooks, err := runClientHooks(cfg.Hooks.PreStart, cfg.Transport.Address)
+		hooks, started, err := runClientHooks(cfg.Hooks.PreStart, cfg.Transport.Address)
 		if err != nil {
 			return nil, fmt.Errorf("client pre-start hooks failed: %w", err)
 		}
 		cleanupHooks = hooks
+		startedHooks = started
 	}
 
 	// Get transport factory
 	factory, err := transport.Get(cfg.Transport.Type)
 	if err != nil {
+		cleanupHookList(startedHooks)
 		return nil, fmt.Errorf("failed to get transport factory: %w", err)
 	}
 
 	// Create dialer
 	dialer, err := factory.CreateDialer(cfg.Transport.Options)
 	if err != nil {
+		cleanupHookList(startedHooks)
 		return nil, fmt.Errorf("failed to create dialer: %w", err)
 	}
 
 	// Connect to daemon
 	trans, err := dialer.Dial(ctx, cfg.Transport.Address)
 	if err != nil {
+		cleanupHookList(startedHooks)
 		return nil, fmt.Errorf("failed to connect to daemon: %w", err)
 	}
 
@@ -377,20 +382,64 @@ func (c *Client) Close() error {
 	c.cancel()
 
 	// Clean up hooks marked for cleanup on exit
-	for _, socketPath := range c.cleanupHooks {
-		if err := cleanupTrackedHook(socketPath); err != nil {
-			log.Printf("Warning: failed to cleanup hook for %s: %v", socketPath, err)
-		}
-	}
+	cleanupHookList(c.cleanupHooks)
 
 	return c.transport.Close()
 }
 
-// runClientHooks runs client-side hooks
-// Returns list of socket paths to cleanup on exit (if cleanup_on_exit is true)
-func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, error) {
+func cleanupHookList(socketPaths []string) {
+	for _, socketPath := range socketPaths {
+		if err := cleanupTrackedHook(socketPath); err != nil {
+			log.Printf("Warning: failed to cleanup hook for %s: %v", socketPath, err)
+		}
+	}
+}
+
+// stopHookProcess terminates a started hook process group and waits for it to
+// be reaped so timeout and startup-failure paths do not leak children.
+func stopHookProcess(cmd *exec.Cmd, done <-chan error) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+
+	pid := cmd.Process.Pid
+	kill := func(sig syscall.Signal) {
+		if err := syscall.Kill(-pid, sig); err != nil {
+			_ = cmd.Process.Kill()
+		}
+	}
+
+	kill(syscall.SIGTERM)
+	select {
+	case <-done:
+		return
+	case <-time.After(time.Second):
+	}
+
+	kill(syscall.SIGKILL)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+}
+
+// runClientHooks runs client-side hooks. It returns the socket paths to clean
+// up on normal client exit (cleanup_on_exit true) and all socket paths started
+// by this invocation (for cleanup if client initialization fails).
+func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, []string, error) {
 	ctx := context.Background()
 	var cleanupList []string
+	var startedHooks []string
+
+	fail := func(err error) ([]string, []string, error) {
+		cleanupHookList(startedHooks)
+		return nil, nil, err
+	}
 
 	for _, hook := range hooks {
 		// If this hook creates the socket, check if it already exists
@@ -439,16 +488,24 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 			}
 
 			if err := cmd.Start(); err != nil {
-				return nil, fmt.Errorf("failed to start socket-creating hook '%s': %w", desc, err)
+				return fail(fmt.Errorf("failed to start socket-creating hook '%s': %w", desc, err))
 			}
+
+			hookDone := make(chan error, 1)
+			go func() {
+				hookDone <- cmd.Wait()
+			}()
 
 			log.Printf("Socket-creating hook started (PID %d): %s", cmd.Process.Pid, desc)
 			log.Printf("Waiting for socket %s to be created...", socketPath)
 
 			// Track the PID for later cleanup
 			if err := trackSocketHook(socketPath, cmd.Process.Pid, desc); err != nil {
-				log.Printf("Warning: failed to track hook PID: %v", err)
+				stopHookProcess(cmd, hookDone)
+				_ = cleanupTrackedHook(socketPath)
+				return fail(fmt.Errorf("failed to track socket-creating hook '%s': %w", desc, err))
 			}
+			startedHooks = append(startedHooks, socketPath)
 
 			// Wait for socket to appear (configurable timeout, default 10s)
 			timeout := hook.SocketTimeout
@@ -469,16 +526,16 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 					break
 				}
 				if time.Now().After(deadline) {
-					// Timeout waiting for socket; kill the hook process group.
-					if cmd.Process != nil {
-						if pgid, err := syscall.Getpgid(cmd.Process.Pid); err == nil && pgid > 0 {
-							syscall.Kill(-pgid, syscall.SIGTERM)
-						} else {
-							cmd.Process.Kill()
-						}
-					}
+					// Timeout waiting for socket; kill the hook process group and wait.
+					stopHookProcess(cmd, hookDone)
 					_ = cleanupTrackedHook(socketPath)
-					return nil, fmt.Errorf("timeout waiting for socket %s from hook '%s'", socketPath, desc)
+					return fail(fmt.Errorf("timeout waiting for socket %s from hook '%s'", socketPath, desc))
+				}
+				select {
+				case waitErr := <-hookDone:
+					_ = cleanupTrackedHook(socketPath)
+					return fail(fmt.Errorf("hook '%s' exited before creating socket %s: %v", desc, socketPath, waitErr))
+				default:
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
@@ -488,12 +545,12 @@ func runClientHooks(hooks []config.HookCommand, socketPath string) ([]string, er
 			cmd.Stderr = os.Stderr
 
 			if err := cmd.Run(); err != nil {
-				return nil, fmt.Errorf("hook '%s' failed: %w", desc, err)
+				return fail(fmt.Errorf("hook '%s' failed: %w", desc, err))
 			}
 
 			log.Printf("Client pre-start hook completed: %s", desc)
 		}
 	}
 
-	return cleanupList, nil
+	return cleanupList, startedHooks, nil
 }
