@@ -358,10 +358,10 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 		return nil, fmt.Errorf("environment validation failed: %w", err)
 	}
 
-	// Determine working directory
-	workingDir := req.WorkingDir
-	if workingDir == "" {
-		workingDir = d.config.Execution.WorkingDir
+	// Determine and validate working directory.
+	workingDir, err := resolveWorkingDir(d.config.Execution.WorkingDir, req.WorkingDir)
+	if err != nil {
+		return nil, fmt.Errorf("working directory validation failed: %w", err)
 	}
 
 	// Convert PTY size if needed

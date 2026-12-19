@@ -110,7 +110,7 @@
     unique connection ID per client/session and make daemon session cleanup
     safe against duplicate or empty IDs.
 
-  - [ ] *F12 (medium) — Client-supplied =working_dir= is trusted unchecked*
+  - [X] *F12 (medium) — Client-supplied =working_dir= is trusted unchecked*
     :PROPERTIES:
     :FILES: internal/daemon/daemon.go internal/client/client.go
     :END:
