@@ -1,4 +1,4 @@
-.PHONY: all clean proto socket research relay test deps build-all
+.PHONY: all build build-all clean proto socket research relay test deps
 
 # Variables
 PROTO_DIR := proto
@@ -6,6 +6,10 @@ PROTO_FILES := $(wildcard $(PROTO_DIR)/*.proto)
 PROTO_GO := $(patsubst $(PROTO_DIR)/%.proto,internal/protocol/%.pb.go,$(PROTO_FILES))
 GOPATH_BIN := $(shell go env GOPATH)/bin
 export PATH := $(PATH):$(GOPATH_BIN)
+
+# Build static binaries by default; required for cross-compilation.
+CGO_ENABLED ?= 0
+export CGO_ENABLED
 
 # Version information
 VERSION ?= dev
@@ -35,6 +39,9 @@ internal/protocol/%.pb.go: proto/%.proto
 # Build for current platform (native)
 socket: proto
 	go build -tags socket -ldflags "$(LDFLAGS)" -o bin/bdrun-socket ./cmd/bdrun-socket
+
+# Alias kept for convenience / README compatibility
+build: socket
 
 research: proto
 	go build -tags research -ldflags "$(LDFLAGS)" -o bin/bdrun-research ./cmd/bdrun-research
@@ -142,6 +149,7 @@ help:
 	@echo "Build Targets:"
 	@echo "  all              - Build default binaries for current platform"
 	@echo "  build-all        - Build all binaries for all platforms"
+	@echo "  build            - Alias for socket"
 	@echo "  socket           - Build bdrun-socket for current platform"
 	@echo "  research         - Build bdrun-research for current platform"
 	@echo "  relay            - Build bdrun-relay for current platform"
