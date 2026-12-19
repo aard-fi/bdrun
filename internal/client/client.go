@@ -39,6 +39,7 @@ type Client struct {
 	mu           sync.Mutex
 	sendMu       sync.Mutex
 	sequence     uint64
+	recvSequence uint64
 	connectionID string
 	cleanupHooks []string // Socket paths to cleanup on exit
 
@@ -96,6 +97,7 @@ func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
 		ctx:          clientCtx,
 		cancel:       cancel,
 		sequence:     0,
+		recvSequence: 0,
 		connectionID: generateConnectionID(),
 		cleanupHooks: cleanupHooks,
 		stdinReader:  os.Stdin,
@@ -146,7 +148,6 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 	// Create message
 	msg := &protocol.Message{
 		ConnectionId: c.connID(),
-		Sequence:     c.nextSequence(),
 		Type:         protocol.MessageType_COMMAND_REQUEST,
 		Payload:      reqData,
 	}
@@ -230,7 +231,6 @@ func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 					}
 					msg := &protocol.Message{
 						ConnectionId: c.connID(),
-						Sequence:     c.nextSequence(),
 						Type:         protocol.MessageType_PTY_RESIZE,
 						Payload:      payload,
 					}
@@ -324,7 +324,6 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 				payload, _ := proto.Marshal(stdinData)
 				msg := &protocol.Message{
 					ConnectionId: c.connID(),
-					Sequence:     c.nextSequence(),
 					Type:         protocol.MessageType_STDIN_DATA,
 					Payload:      payload,
 				}
@@ -346,7 +345,6 @@ func (c *Client) forwardStdin(ctx context.Context, execID string) {
 					payload, _ := proto.Marshal(stdinData)
 					msg := &protocol.Message{
 						ConnectionId: c.connID(),
-						Sequence:     c.nextSequence(),
 						Type:         protocol.MessageType_STDIN_DATA,
 						Payload:      payload,
 					}
@@ -409,23 +407,37 @@ func (c *Client) sendMessage(msg *protocol.Message) error {
 	return c.sendMessageCtx(c.ctx, msg)
 }
 
+// sendMessageCtx assigns the next per-connection sequence number under sendMu
+// and writes the frame. Sequence numbers are assigned here rather than by
+// callers so concurrent senders (stdin, resize, commands) cannot reorder them.
 func (c *Client) sendMessageCtx(ctx context.Context, msg *protocol.Message) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	data, err := proto.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("failed to marshal message: %w", err)
-	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.transport.Send(ctx, data)
+	prev := msg.Sequence
+	next := c.sequence + 1
+	msg.Sequence = next
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		msg.Sequence = prev
+		return fmt.Errorf("failed to marshal message: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		msg.Sequence = prev
+		return err
+	}
+	if err := c.transport.Send(ctx, data); err != nil {
+		msg.Sequence = prev
+		return err
+	}
+	c.sequence = next
+	return nil
 }
 
-// receiveMessage receives a protocol message
+// receiveMessage receives and validates a protocol message. Daemon messages
+// are expected to carry consecutive sequence numbers starting at 1.
 func (c *Client) receiveMessage() (*protocol.Message, error) {
 	data, err := c.transport.Receive(c.ctx)
 	if err != nil {
@@ -437,15 +449,17 @@ func (c *Client) receiveMessage() (*protocol.Message, error) {
 		return nil, fmt.Errorf("failed to unmarshal message: %w", err)
 	}
 
-	return &msg, nil
-}
-
-// nextSequence returns the next sequence number
-func (c *Client) nextSequence() uint64 {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sequence++
-	return c.sequence
+	expected := c.recvSequence + 1
+	c.mu.Unlock()
+	if msg.Sequence != expected {
+		return nil, fmt.Errorf("unexpected message sequence %d (want %d)", msg.Sequence, expected)
+	}
+	c.mu.Lock()
+	c.recvSequence = msg.Sequence
+	c.mu.Unlock()
+
+	return &msg, nil
 }
 
 func generateConnectionID() string {

@@ -215,7 +215,7 @@
     outlive shutdown in embedded use. Track sessions/connections and close
     them during shutdown.
 
-  - [ ] *F25 (low) — Client and daemon message frame ordering / sequence metadata*
+  - [X] *F25 (low) — Client and daemon message frame ordering / sequence metadata*
     :PROPERTIES:
     :FILES: internal/client/client.go internal/daemon/daemon.go
     :END:

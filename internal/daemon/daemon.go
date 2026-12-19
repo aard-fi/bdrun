@@ -28,6 +28,8 @@ type Session struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 	mu           sync.Mutex
+	sendSequence uint64
+	recvSequence uint64
 }
 
 // Daemon represents the host-side daemon
@@ -296,6 +298,14 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 			continue
 		}
 
+		if err := session.validateIncomingSequence(&msg); err != nil {
+			slog.Error("Protocol sequence error", "error", err)
+			session.cancel()
+			<-senderDone
+			d.cleanupSession(session)
+			return
+		}
+
 		// Register session using the client-supplied ID from the first message,
 		// falling back to a server-generated ID when it is empty or already in use.
 		if session.ConnectionID == "" {
@@ -327,7 +337,19 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 	}
 }
 
-// sessionSender sends messages from the send channel to the transport
+// validateIncomingSequence checks that a client message carries the next
+// sequence number for this connection.
+func (s *Session) validateIncomingSequence(msg *protocol.Message) error {
+	expected := s.recvSequence + 1
+	if msg.Sequence != expected {
+		return fmt.Errorf("unexpected message sequence %d (want %d)", msg.Sequence, expected)
+	}
+	s.recvSequence = msg.Sequence
+	return nil
+}
+
+// sessionSender sends messages from the send channel to the transport and
+// assigns consecutive daemon-to-client sequence numbers in wire order.
 func (d *Daemon) sessionSender(session *Session) {
 	for {
 		select {
@@ -335,15 +357,18 @@ func (d *Daemon) sessionSender(session *Session) {
 			if !ok {
 				return
 			}
+			next := session.sendSequence + 1
+			msg.Sequence = next
 			data, err := proto.Marshal(msg)
 			if err != nil {
 				slog.Error("Failed to marshal message", "error", err)
 				continue
 			}
-			if err := session.Transport.Send(d.ctx, data); err != nil {
+			if err := session.Transport.Send(session.ctx, data); err != nil {
 				slog.Error("Failed to send message", "error", err)
 				return
 			}
+			session.sendSequence = next
 		case <-session.ctx.Done():
 			return
 		}
@@ -482,7 +507,6 @@ func (d *Daemon) handleCommandRequest(session *Session, msg *protocol.Message) (
 	}
 	respMsg := &protocol.Message{
 		ConnectionId: session.ConnectionID,
-		Sequence:     msg.Sequence + 1,
 		Type:         protocol.MessageType_COMMAND_RESPONSE,
 		Payload:      respData,
 	}
