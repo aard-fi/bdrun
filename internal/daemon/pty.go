@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 
 	"github.com/creack/pty"
 )
@@ -37,9 +36,10 @@ func NewPTYExecutor(ctx context.Context, cmd string, args []string, env []string
 	if workingDir != "" {
 		execCmd.Dir = workingDir
 	}
-	// Put the command in its own process group so cancellation and Kill can
-	// terminate grandchildren as well as the direct child.
-	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Do not set Setpgid here: pty.Start sets Setsid and Setctty, and on
+	// Darwin setpgid on a session leader fails with EPERM.  Setsid already
+	// makes the child a session and process-group leader, so killProcessGroup
+	// still reaches its grandchildren.
 	execCmd.Cancel = func() error { return killProcessGroup(execCmd) }
 
 	// Start with PTY
