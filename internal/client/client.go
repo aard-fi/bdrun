@@ -106,6 +106,44 @@ func NewClient(ctx context.Context, cfg *config.ClientConfig) (*Client, error) {
 	}, nil
 }
 
+// ListCommands asks the daemon for its configured command rules.
+func (c *Client) ListCommands() ([]*protocol.CommandRuleInfo, error) {
+	reqData, err := proto.Marshal(&protocol.ListCommandsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal list commands request: %w", err)
+	}
+
+	msg := &protocol.Message{
+		ConnectionId: c.connID(),
+		Type:         protocol.MessageType_LIST_COMMANDS_REQUEST,
+		Payload:      reqData,
+	}
+	if err := c.sendMessage(msg); err != nil {
+		return nil, fmt.Errorf("failed to send list commands request: %w", err)
+	}
+
+	respMsg, err := c.receiveMessage()
+	if err != nil {
+		return nil, fmt.Errorf("failed to receive list commands response: %w", err)
+	}
+	if respMsg.Type == protocol.MessageType_ERROR {
+		var errProto protocol.Error
+		if err := proto.Unmarshal(respMsg.Payload, &errProto); err != nil {
+			return nil, fmt.Errorf("received error but failed to unmarshal: %w", err)
+		}
+		return nil, fmt.Errorf("daemon error: %s", errProto.Message)
+	}
+	if respMsg.Type != protocol.MessageType_LIST_COMMANDS_RESPONSE {
+		return nil, fmt.Errorf("unexpected response type: %v", respMsg.Type)
+	}
+
+	var resp protocol.ListCommandsResponse
+	if err := proto.Unmarshal(respMsg.Payload, &resp); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal list commands response: %w", err)
+	}
+	return resp.GetCommands(), nil
+}
+
 // ExecuteCommand executes a command on the daemon
 func (c *Client) ExecuteCommand(cmd string, args []string) (int, error) {
 	// Detect if we're running in a terminal

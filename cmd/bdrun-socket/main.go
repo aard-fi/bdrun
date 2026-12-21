@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"text/tabwriter"
 
 	"github.com/spf13/pflag"
 
@@ -45,6 +47,8 @@ func main() {
 		runDaemon()
 	} else if len(os.Args) > 1 && os.Args[1] == "cleanup" {
 		runCleanup()
+	} else if len(os.Args) > 1 && os.Args[1] == "commands" {
+		runCommands()
 	} else if len(os.Args) > 1 && os.Args[1] == "attach-config" {
 		runAttachConfig()
 	} else if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version" || os.Args[1] == "-v") {
@@ -352,6 +356,87 @@ func executeRemoteCommand(cfg *config.ClientConfig, cmd string, args []string) i
 	return exitCode
 }
 
+func runCommands() {
+	flags := pflag.NewFlagSet("commands", pflag.ExitOnError)
+	configPath := flags.StringP("config", "c", "", "Path to client configuration file")
+	jsonOutput := flags.Bool("json", false, "Output command rules as JSON")
+	flags.Parse(os.Args[2:])
+
+	var cfg *config.ClientConfig
+	var err error
+	if *configPath != "" {
+		cfg, err = config.LoadClientConfig(*configPath)
+	} else {
+		cfg, err = loadDefaultClientConfig()
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to load client config: %v\n", err)
+		os.Exit(1)
+	}
+
+	cleanupLogging, err := setupLogging(&cfg.Logging)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to set up logging: %v\n", err)
+		os.Exit(1)
+	}
+	defer cleanupLogging()
+
+	if socketPath := os.Getenv("BDRUN_SOCKET"); socketPath != "" {
+		cfg.Transport.Address = socketPath
+	}
+
+	ctx := context.Background()
+	c, err := client.NewClient(ctx, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to connect to daemon: %v\n", err)
+		os.Exit(1)
+	}
+	defer c.Close()
+
+	rules, err := c.ListCommands()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to list commands: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *jsonOutput {
+		type commandJSON struct {
+			Command       string `json:"command"`
+			Regex         bool   `json:"regex"`
+			AllowPTY      bool   `json:"allow_pty"`
+			HasDeniedArgs bool   `json:"has_denied_args"`
+		}
+		out := struct {
+			Commands []commandJSON `json:"commands"`
+		}{Commands: make([]commandJSON, 0, len(rules))}
+		for _, rule := range rules {
+			out.Commands = append(out.Commands, commandJSON{
+				Command:       rule.GetCommand(),
+				Regex:         rule.GetRegex(),
+				AllowPTY:      rule.GetAllowPty(),
+				HasDeniedArgs: rule.GetHasDeniedArgs(),
+			})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to encode JSON: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "COMMAND\tREGEX\tPTY\tDENIED_ARGS")
+	for _, rule := range rules {
+		fmt.Fprintf(w, "%s\t%t\t%t\t%t\n", rule.GetCommand(), rule.GetRegex(), rule.GetAllowPty(), rule.GetHasDeniedArgs())
+	}
+	if err := w.Flush(); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to write output: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func setupLogging(cfg *config.LoggingConfig) (func(), error) {
 	return logging.Configure(cfg)
 }
@@ -362,6 +447,7 @@ func printHelp() {
 Usage:
   %s daemon [--config <path>]            Run as daemon
   %s cleanup                             Clean up socket-creating hooks
+  %s commands [--config <path>] [--json] List allowed command rules
   %s attach-config [options]             Attach config to binary
   %s [--config <path>] <command> [args...] Execute command via daemon
   %s version                             Show version information
@@ -449,7 +535,7 @@ Examples:
   %s attach-config --info  # Show what's attached to current binary
 
 Version: %s
-`, os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], version)
+`, os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], os.Args[0], version)
 }
 
 func runCleanup() {

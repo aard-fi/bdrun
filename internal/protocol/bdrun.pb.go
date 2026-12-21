@@ -24,18 +24,20 @@ const (
 type MessageType int32
 
 const (
-	MessageType_UNKNOWN          MessageType = 0
-	MessageType_COMMAND_REQUEST  MessageType = 1
-	MessageType_COMMAND_RESPONSE MessageType = 2
-	MessageType_STDOUT_DATA      MessageType = 3
-	MessageType_STDERR_DATA      MessageType = 4
-	MessageType_STDIN_DATA       MessageType = 5
-	MessageType_PTY_RESIZE       MessageType = 6
-	MessageType_EXIT_CODE        MessageType = 7
-	MessageType_ERROR            MessageType = 8
-	MessageType_HEARTBEAT        MessageType = 9
-	MessageType_AUTH_REQUEST     MessageType = 10
-	MessageType_AUTH_RESPONSE    MessageType = 11
+	MessageType_UNKNOWN                MessageType = 0
+	MessageType_COMMAND_REQUEST        MessageType = 1
+	MessageType_COMMAND_RESPONSE       MessageType = 2
+	MessageType_STDOUT_DATA            MessageType = 3
+	MessageType_STDERR_DATA            MessageType = 4
+	MessageType_STDIN_DATA             MessageType = 5
+	MessageType_PTY_RESIZE             MessageType = 6
+	MessageType_EXIT_CODE              MessageType = 7
+	MessageType_ERROR                  MessageType = 8
+	MessageType_HEARTBEAT              MessageType = 9
+	MessageType_AUTH_REQUEST           MessageType = 10
+	MessageType_AUTH_RESPONSE          MessageType = 11
+	MessageType_LIST_COMMANDS_REQUEST  MessageType = 12
+	MessageType_LIST_COMMANDS_RESPONSE MessageType = 13
 )
 
 // Enum value maps for MessageType.
@@ -53,20 +55,24 @@ var (
 		9:  "HEARTBEAT",
 		10: "AUTH_REQUEST",
 		11: "AUTH_RESPONSE",
+		12: "LIST_COMMANDS_REQUEST",
+		13: "LIST_COMMANDS_RESPONSE",
 	}
 	MessageType_value = map[string]int32{
-		"UNKNOWN":          0,
-		"COMMAND_REQUEST":  1,
-		"COMMAND_RESPONSE": 2,
-		"STDOUT_DATA":      3,
-		"STDERR_DATA":      4,
-		"STDIN_DATA":       5,
-		"PTY_RESIZE":       6,
-		"EXIT_CODE":        7,
-		"ERROR":            8,
-		"HEARTBEAT":        9,
-		"AUTH_REQUEST":     10,
-		"AUTH_RESPONSE":    11,
+		"UNKNOWN":                0,
+		"COMMAND_REQUEST":        1,
+		"COMMAND_RESPONSE":       2,
+		"STDOUT_DATA":            3,
+		"STDERR_DATA":            4,
+		"STDIN_DATA":             5,
+		"PTY_RESIZE":             6,
+		"EXIT_CODE":              7,
+		"ERROR":                  8,
+		"HEARTBEAT":              9,
+		"AUTH_REQUEST":           10,
+		"AUTH_RESPONSE":          11,
+		"LIST_COMMANDS_REQUEST":  12,
+		"LIST_COMMANDS_RESPONSE": 13,
 	}
 )
 
@@ -226,6 +232,157 @@ func (x *Message) GetMetadata() map[string]string {
 	return nil
 }
 
+// Metadata for a configured command rule.
+type CommandRuleInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Command       string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`                                     // Literal command name or regex pattern
+	Regex         bool                   `protobuf:"varint,2,opt,name=regex,proto3" json:"regex,omitempty"`                                        // Whether command is a regex pattern
+	AllowPty      bool                   `protobuf:"varint,3,opt,name=allow_pty,json=allowPty,proto3" json:"allow_pty,omitempty"`                  // Whether PTY allocation is allowed
+	HasDeniedArgs bool                   `protobuf:"varint,4,opt,name=has_denied_args,json=hasDeniedArgs,proto3" json:"has_denied_args,omitempty"` // Whether denied_args patterns are configured
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CommandRuleInfo) Reset() {
+	*x = CommandRuleInfo{}
+	mi := &file_proto_bdrun_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CommandRuleInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CommandRuleInfo) ProtoMessage() {}
+
+func (x *CommandRuleInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_bdrun_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CommandRuleInfo.ProtoReflect.Descriptor instead.
+func (*CommandRuleInfo) Descriptor() ([]byte, []int) {
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CommandRuleInfo) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *CommandRuleInfo) GetRegex() bool {
+	if x != nil {
+		return x.Regex
+	}
+	return false
+}
+
+func (x *CommandRuleInfo) GetAllowPty() bool {
+	if x != nil {
+		return x.AllowPty
+	}
+	return false
+}
+
+func (x *CommandRuleInfo) GetHasDeniedArgs() bool {
+	if x != nil {
+		return x.HasDeniedArgs
+	}
+	return false
+}
+
+// Request the daemon's configured command rules.
+type ListCommandsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCommandsRequest) Reset() {
+	*x = ListCommandsRequest{}
+	mi := &file_proto_bdrun_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCommandsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCommandsRequest) ProtoMessage() {}
+
+func (x *ListCommandsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_bdrun_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCommandsRequest.ProtoReflect.Descriptor instead.
+func (*ListCommandsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{2}
+}
+
+// Response containing the configured command rules.
+type ListCommandsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Commands      []*CommandRuleInfo     `protobuf:"bytes,1,rep,name=commands,proto3" json:"commands,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCommandsResponse) Reset() {
+	*x = ListCommandsResponse{}
+	mi := &file_proto_bdrun_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCommandsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCommandsResponse) ProtoMessage() {}
+
+func (x *ListCommandsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_bdrun_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCommandsResponse.ProtoReflect.Descriptor instead.
+func (*ListCommandsResponse) Descriptor() ([]byte, []int) {
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListCommandsResponse) GetCommands() []*CommandRuleInfo {
+	if x != nil {
+		return x.Commands
+	}
+	return nil
+}
+
 // Command execution request
 type CommandRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -242,7 +399,7 @@ type CommandRequest struct {
 
 func (x *CommandRequest) Reset() {
 	*x = CommandRequest{}
-	mi := &file_proto_bdrun_proto_msgTypes[1]
+	mi := &file_proto_bdrun_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -254,7 +411,7 @@ func (x *CommandRequest) String() string {
 func (*CommandRequest) ProtoMessage() {}
 
 func (x *CommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[1]
+	mi := &file_proto_bdrun_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -267,7 +424,7 @@ func (x *CommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandRequest.ProtoReflect.Descriptor instead.
 func (*CommandRequest) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{1}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CommandRequest) GetCommand() string {
@@ -331,7 +488,7 @@ type CommandResponse struct {
 
 func (x *CommandResponse) Reset() {
 	*x = CommandResponse{}
-	mi := &file_proto_bdrun_proto_msgTypes[2]
+	mi := &file_proto_bdrun_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -343,7 +500,7 @@ func (x *CommandResponse) String() string {
 func (*CommandResponse) ProtoMessage() {}
 
 func (x *CommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[2]
+	mi := &file_proto_bdrun_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -356,7 +513,7 @@ func (x *CommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommandResponse.ProtoReflect.Descriptor instead.
 func (*CommandResponse) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{2}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CommandResponse) GetExecId() string {
@@ -393,7 +550,7 @@ type StreamData struct {
 
 func (x *StreamData) Reset() {
 	*x = StreamData{}
-	mi := &file_proto_bdrun_proto_msgTypes[3]
+	mi := &file_proto_bdrun_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -405,7 +562,7 @@ func (x *StreamData) String() string {
 func (*StreamData) ProtoMessage() {}
 
 func (x *StreamData) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[3]
+	mi := &file_proto_bdrun_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -418,7 +575,7 @@ func (x *StreamData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamData.ProtoReflect.Descriptor instead.
 func (*StreamData) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{3}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *StreamData) GetExecId() string {
@@ -462,7 +619,7 @@ type TerminalSize struct {
 
 func (x *TerminalSize) Reset() {
 	*x = TerminalSize{}
-	mi := &file_proto_bdrun_proto_msgTypes[4]
+	mi := &file_proto_bdrun_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +631,7 @@ func (x *TerminalSize) String() string {
 func (*TerminalSize) ProtoMessage() {}
 
 func (x *TerminalSize) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[4]
+	mi := &file_proto_bdrun_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +644,7 @@ func (x *TerminalSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalSize.ProtoReflect.Descriptor instead.
 func (*TerminalSize) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{4}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TerminalSize) GetRows() uint32 {
@@ -529,7 +686,7 @@ type PTYResize struct {
 
 func (x *PTYResize) Reset() {
 	*x = PTYResize{}
-	mi := &file_proto_bdrun_proto_msgTypes[5]
+	mi := &file_proto_bdrun_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -541,7 +698,7 @@ func (x *PTYResize) String() string {
 func (*PTYResize) ProtoMessage() {}
 
 func (x *PTYResize) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[5]
+	mi := &file_proto_bdrun_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -554,7 +711,7 @@ func (x *PTYResize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PTYResize.ProtoReflect.Descriptor instead.
 func (*PTYResize) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{5}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PTYResize) GetExecId() string {
@@ -582,7 +739,7 @@ type ExitCode struct {
 
 func (x *ExitCode) Reset() {
 	*x = ExitCode{}
-	mi := &file_proto_bdrun_proto_msgTypes[6]
+	mi := &file_proto_bdrun_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -594,7 +751,7 @@ func (x *ExitCode) String() string {
 func (*ExitCode) ProtoMessage() {}
 
 func (x *ExitCode) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[6]
+	mi := &file_proto_bdrun_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -607,7 +764,7 @@ func (x *ExitCode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExitCode.ProtoReflect.Descriptor instead.
 func (*ExitCode) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{6}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ExitCode) GetExecId() string {
@@ -636,7 +793,7 @@ type Error struct {
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_proto_bdrun_proto_msgTypes[7]
+	mi := &file_proto_bdrun_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -648,7 +805,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[7]
+	mi := &file_proto_bdrun_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -661,7 +818,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{7}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Error) GetMessage() string {
@@ -697,7 +854,7 @@ type AuthRequest struct {
 
 func (x *AuthRequest) Reset() {
 	*x = AuthRequest{}
-	mi := &file_proto_bdrun_proto_msgTypes[8]
+	mi := &file_proto_bdrun_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -709,7 +866,7 @@ func (x *AuthRequest) String() string {
 func (*AuthRequest) ProtoMessage() {}
 
 func (x *AuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[8]
+	mi := &file_proto_bdrun_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -722,7 +879,7 @@ func (x *AuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthRequest.ProtoReflect.Descriptor instead.
 func (*AuthRequest) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{8}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AuthRequest) GetAuthType() string {
@@ -758,7 +915,7 @@ type AuthResponse struct {
 
 func (x *AuthResponse) Reset() {
 	*x = AuthResponse{}
-	mi := &file_proto_bdrun_proto_msgTypes[9]
+	mi := &file_proto_bdrun_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -770,7 +927,7 @@ func (x *AuthResponse) String() string {
 func (*AuthResponse) ProtoMessage() {}
 
 func (x *AuthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bdrun_proto_msgTypes[9]
+	mi := &file_proto_bdrun_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -783,7 +940,7 @@ func (x *AuthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthResponse.ProtoReflect.Descriptor instead.
 func (*AuthResponse) Descriptor() ([]byte, []int) {
-	return file_proto_bdrun_proto_rawDescGZIP(), []int{9}
+	return file_proto_bdrun_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AuthResponse) GetAuthenticated() bool {
@@ -820,7 +977,15 @@ const file_proto_bdrun_proto_rawDesc = "" +
 	"\bmetadata\x18\x05 \x03(\v2\x1f.bdrun.v1.Message.MetadataEntryR\bmetadata\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc1\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x86\x01\n" +
+	"\x0fCommandRuleInfo\x12\x18\n" +
+	"\acommand\x18\x01 \x01(\tR\acommand\x12\x14\n" +
+	"\x05regex\x18\x02 \x01(\bR\x05regex\x12\x1b\n" +
+	"\tallow_pty\x18\x03 \x01(\bR\ballowPty\x12&\n" +
+	"\x0fhas_denied_args\x18\x04 \x01(\bR\rhasDeniedArgs\"\x15\n" +
+	"\x13ListCommandsRequest\"M\n" +
+	"\x14ListCommandsResponse\x125\n" +
+	"\bcommands\x18\x01 \x03(\v2\x19.bdrun.v1.CommandRuleInfoR\bcommands\"\xc1\x02\n" +
 	"\x0eCommandRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x123\n" +
@@ -869,7 +1034,7 @@ const file_proto_bdrun_proto_rawDesc = "" +
 	"\fAuthResponse\x12$\n" +
 	"\rauthenticated\x18\x01 \x01(\bR\rauthenticated\x12#\n" +
 	"\rconnection_id\x18\x02 \x01(\tR\fconnectionId\x12#\n" +
-	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage*\xd5\x01\n" +
+	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage*\x8c\x02\n" +
 	"\vMessageType\x12\v\n" +
 	"\aUNKNOWN\x10\x00\x12\x13\n" +
 	"\x0fCOMMAND_REQUEST\x10\x01\x12\x14\n" +
@@ -885,7 +1050,9 @@ const file_proto_bdrun_proto_rawDesc = "" +
 	"\tHEARTBEAT\x10\t\x12\x10\n" +
 	"\fAUTH_REQUEST\x10\n" +
 	"\x12\x11\n" +
-	"\rAUTH_RESPONSE\x10\v*X\n" +
+	"\rAUTH_RESPONSE\x10\v\x12\x19\n" +
+	"\x15LIST_COMMANDS_REQUEST\x10\f\x12\x1a\n" +
+	"\x16LIST_COMMANDS_RESPONSE\x10\r*X\n" +
 	"\n" +
 	"StreamType\x12\x12\n" +
 	"\x0eSTREAM_UNKNOWN\x10\x00\x12\x11\n" +
@@ -906,37 +1073,41 @@ func file_proto_bdrun_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_bdrun_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_proto_bdrun_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_proto_bdrun_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_proto_bdrun_proto_goTypes = []any{
-	(MessageType)(0),        // 0: bdrun.v1.MessageType
-	(StreamType)(0),         // 1: bdrun.v1.StreamType
-	(*Message)(nil),         // 2: bdrun.v1.Message
-	(*CommandRequest)(nil),  // 3: bdrun.v1.CommandRequest
-	(*CommandResponse)(nil), // 4: bdrun.v1.CommandResponse
-	(*StreamData)(nil),      // 5: bdrun.v1.StreamData
-	(*TerminalSize)(nil),    // 6: bdrun.v1.TerminalSize
-	(*PTYResize)(nil),       // 7: bdrun.v1.PTYResize
-	(*ExitCode)(nil),        // 8: bdrun.v1.ExitCode
-	(*Error)(nil),           // 9: bdrun.v1.Error
-	(*AuthRequest)(nil),     // 10: bdrun.v1.AuthRequest
-	(*AuthResponse)(nil),    // 11: bdrun.v1.AuthResponse
-	nil,                     // 12: bdrun.v1.Message.MetadataEntry
-	nil,                     // 13: bdrun.v1.CommandRequest.EnvEntry
-	nil,                     // 14: bdrun.v1.Error.DetailsEntry
+	(MessageType)(0),             // 0: bdrun.v1.MessageType
+	(StreamType)(0),              // 1: bdrun.v1.StreamType
+	(*Message)(nil),              // 2: bdrun.v1.Message
+	(*CommandRuleInfo)(nil),      // 3: bdrun.v1.CommandRuleInfo
+	(*ListCommandsRequest)(nil),  // 4: bdrun.v1.ListCommandsRequest
+	(*ListCommandsResponse)(nil), // 5: bdrun.v1.ListCommandsResponse
+	(*CommandRequest)(nil),       // 6: bdrun.v1.CommandRequest
+	(*CommandResponse)(nil),      // 7: bdrun.v1.CommandResponse
+	(*StreamData)(nil),           // 8: bdrun.v1.StreamData
+	(*TerminalSize)(nil),         // 9: bdrun.v1.TerminalSize
+	(*PTYResize)(nil),            // 10: bdrun.v1.PTYResize
+	(*ExitCode)(nil),             // 11: bdrun.v1.ExitCode
+	(*Error)(nil),                // 12: bdrun.v1.Error
+	(*AuthRequest)(nil),          // 13: bdrun.v1.AuthRequest
+	(*AuthResponse)(nil),         // 14: bdrun.v1.AuthResponse
+	nil,                          // 15: bdrun.v1.Message.MetadataEntry
+	nil,                          // 16: bdrun.v1.CommandRequest.EnvEntry
+	nil,                          // 17: bdrun.v1.Error.DetailsEntry
 }
 var file_proto_bdrun_proto_depIdxs = []int32{
 	0,  // 0: bdrun.v1.Message.type:type_name -> bdrun.v1.MessageType
-	12, // 1: bdrun.v1.Message.metadata:type_name -> bdrun.v1.Message.MetadataEntry
-	13, // 2: bdrun.v1.CommandRequest.env:type_name -> bdrun.v1.CommandRequest.EnvEntry
-	6,  // 3: bdrun.v1.CommandRequest.pty_size:type_name -> bdrun.v1.TerminalSize
-	1,  // 4: bdrun.v1.StreamData.stream:type_name -> bdrun.v1.StreamType
-	6,  // 5: bdrun.v1.PTYResize.size:type_name -> bdrun.v1.TerminalSize
-	14, // 6: bdrun.v1.Error.details:type_name -> bdrun.v1.Error.DetailsEntry
-	7,  // [7:7] is the sub-list for method output_type
-	7,  // [7:7] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	15, // 1: bdrun.v1.Message.metadata:type_name -> bdrun.v1.Message.MetadataEntry
+	3,  // 2: bdrun.v1.ListCommandsResponse.commands:type_name -> bdrun.v1.CommandRuleInfo
+	16, // 3: bdrun.v1.CommandRequest.env:type_name -> bdrun.v1.CommandRequest.EnvEntry
+	9,  // 4: bdrun.v1.CommandRequest.pty_size:type_name -> bdrun.v1.TerminalSize
+	1,  // 5: bdrun.v1.StreamData.stream:type_name -> bdrun.v1.StreamType
+	9,  // 6: bdrun.v1.PTYResize.size:type_name -> bdrun.v1.TerminalSize
+	17, // 7: bdrun.v1.Error.details:type_name -> bdrun.v1.Error.DetailsEntry
+	8,  // [8:8] is the sub-list for method output_type
+	8,  // [8:8] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_proto_bdrun_proto_init() }
@@ -950,7 +1121,7 @@ func file_proto_bdrun_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_bdrun_proto_rawDesc), len(file_proto_bdrun_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   13,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

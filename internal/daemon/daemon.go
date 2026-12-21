@@ -429,6 +429,8 @@ func (d *Daemon) handleMessage(session *Session, msg *protocol.Message) (*protoc
 	switch msg.Type {
 	case protocol.MessageType_COMMAND_REQUEST:
 		return d.handleCommandRequest(session, msg)
+	case protocol.MessageType_LIST_COMMANDS_REQUEST:
+		return d.handleListCommandsRequest()
 	case protocol.MessageType_STDIN_DATA:
 		return d.handleStdinData(msg)
 	case protocol.MessageType_PTY_RESIZE:
@@ -436,6 +438,30 @@ func (d *Daemon) handleMessage(session *Session, msg *protocol.Message) (*protoc
 	default:
 		return nil, fmt.Errorf("unsupported message type: %v", msg.Type)
 	}
+}
+
+// handleListCommandsRequest returns the daemon's configured command rules.
+// Only metadata is exposed; argument regexes and denied patterns stay private.
+func (d *Daemon) handleListCommandsRequest() (*protocol.Message, error) {
+	resp := &protocol.ListCommandsResponse{
+		Commands: make([]*protocol.CommandRuleInfo, 0, len(d.config.Execution.AllowedCommands)),
+	}
+	for _, rule := range d.config.Execution.AllowedCommands {
+		resp.Commands = append(resp.Commands, &protocol.CommandRuleInfo{
+			Command:       rule.Command,
+			Regex:         rule.Regex,
+			AllowPty:      rule.AllowPTY,
+			HasDeniedArgs: len(rule.DeniedArgs) > 0,
+		})
+	}
+	payload, err := proto.Marshal(resp)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal list commands response: %w", err)
+	}
+	return &protocol.Message{
+		Type:    protocol.MessageType_LIST_COMMANDS_RESPONSE,
+		Payload: payload,
+	}, nil
 }
 
 // handleCommandRequest handles a command execution request

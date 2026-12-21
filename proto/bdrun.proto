@@ -26,6 +26,24 @@ enum MessageType {
   HEARTBEAT = 9;
   AUTH_REQUEST = 10;
   AUTH_RESPONSE = 11;
+  LIST_COMMANDS_REQUEST = 12;
+  LIST_COMMANDS_RESPONSE = 13;
+}
+
+// Metadata for a configured command rule.
+message CommandRuleInfo {
+  string command = 1;            // Literal command name or regex pattern
+  bool regex = 2;                // Whether command is a regex pattern
+  bool allow_pty = 3;            // Whether PTY allocation is allowed
+  bool has_denied_args = 4;      // Whether denied_args patterns are configured
+}
+
+// Request the daemon's configured command rules.
+message ListCommandsRequest {}
+
+// Response containing the configured command rules.
+message ListCommandsResponse {
+  repeated CommandRuleInfo commands = 1;
 }
 
 // Command execution request

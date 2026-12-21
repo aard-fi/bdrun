@@ -60,6 +60,36 @@ The client is a multi-call binary. The exact names =bdrun-socket=, =bdrun-relay=
 
 For all variants the socket location can be specified via the =BDRUN_SOCKET= variable, which overrides all other definitions.
 
+* Querying allowed commands
+
+The =commands= subcommand asks a running daemon for its configured command
+rules, using the same socket and permissions as normal command execution:
+
+#+BEGIN_EXAMPLE
+bdrun-socket commands
+bdrun-socket commands --json
+bdrun-socket commands --config ~/.bdrun/client.yaml --json
+#+END_EXAMPLE
+
+The JSON form is intended for scripts (such as wrapper reconcilers):
+
+#+BEGIN_EXAMPLE
+{
+  "commands": [
+    {
+      "command": "gh",
+      "regex": false,
+      "allow_pty": true,
+      "has_denied_args": false
+    }
+  ]
+}
+#+END_EXAMPLE
+
+Only rule metadata is returned; argument regexes and denied argument patterns
+stay on the host. Rules with =regex: true= are patterns rather than literal
+command names, so tools generating per-command wrappers should skip them.
+
 * Documentation
 
 - [[file:docs/building.md][Building and cross-compilation]]
