@@ -87,3 +87,20 @@ func TestSessionValidatesIncomingSequence(t *testing.T) {
 		t.Fatalf("recvSequence = %d after rejection, want 3", session.recvSequence)
 	}
 }
+
+func TestSessionValidatesLegacyZeroSequences(t *testing.T) {
+	legacy := &Session{}
+	for i := 0; i < 3; i++ {
+		if err := legacy.validateIncomingSequence(&protocol.Message{Sequence: 0}); err != nil {
+			t.Fatalf("legacy sequence 0 rejected: %v", err)
+		}
+	}
+
+	modern := &Session{}
+	if err := modern.validateIncomingSequence(&protocol.Message{Sequence: 1}); err != nil {
+		t.Fatalf("sequence 1 rejected: %v", err)
+	}
+	if err := modern.validateIncomingSequence(&protocol.Message{Sequence: 0}); err == nil {
+		t.Fatal("expected legacy sequence 0 after sequenced request to be rejected")
+	}
+}

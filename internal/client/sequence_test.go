@@ -75,3 +75,22 @@ func TestReceiveMessageValidatesSequence(t *testing.T) {
 		t.Fatal("expected out-of-order sequence 4 to be rejected")
 	}
 }
+
+func TestReceiveMessageAcceptsLegacyZeroSequences(t *testing.T) {
+	trans := &scriptedTransport{responses: [][]byte{
+		marshalMessage(t, 0),
+		marshalMessage(t, 0),
+		marshalMessage(t, 1),
+		marshalMessage(t, 0),
+	}}
+	c := &Client{ctx: context.Background(), transport: trans}
+
+	for i := 0; i < 3; i++ {
+		if _, err := c.receiveMessage(); err != nil {
+			t.Fatalf("receive %d failed: %v", i, err)
+		}
+	}
+	if _, err := c.receiveMessage(); err == nil {
+		t.Fatal("expected legacy sequence 0 after sequenced response to be rejected")
+	}
+}

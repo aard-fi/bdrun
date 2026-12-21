@@ -339,6 +339,12 @@ func (d *Daemon) handleConnection(trans transport.Transport) {
 // validateIncomingSequence checks that a client message carries the next
 // sequence number for this connection.
 func (s *Session) validateIncomingSequence(msg *protocol.Message) error {
+	// Older clients do not assign request sequence numbers and always send
+	// Sequence 0. Accept that until the first sequenced request arrives so an
+	// upgraded daemon can still talk to box clients that have not been refreshed.
+	if msg.Sequence == 0 && s.recvSequence == 0 {
+		return nil
+	}
 	expected := s.recvSequence + 1
 	if msg.Sequence != expected {
 		return fmt.Errorf("unexpected message sequence %d (want %d)", msg.Sequence, expected)

@@ -488,12 +488,19 @@ func (c *Client) receiveMessage() (*protocol.Message, error) {
 	}
 
 	c.mu.Lock()
+	// Older daemons do not assign response sequence numbers and always send
+	// Sequence 0. Accept that form until the first sequenced response arrives,
+	// so a newly built client keeps working against a host daemon that has not
+	// been upgraded yet.
+	if msg.Sequence == 0 && c.recvSequence == 0 {
+		c.mu.Unlock()
+		return &msg, nil
+	}
 	expected := c.recvSequence + 1
-	c.mu.Unlock()
 	if msg.Sequence != expected {
+		c.mu.Unlock()
 		return nil, fmt.Errorf("unexpected message sequence %d (want %d)", msg.Sequence, expected)
 	}
-	c.mu.Lock()
 	c.recvSequence = msg.Sequence
 	c.mu.Unlock()
 
